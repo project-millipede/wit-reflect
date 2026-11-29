@@ -177,7 +177,7 @@ without a discussion.
 | A closure that handles a `Result` or chains an `Option`: `.map_err(\|error\| …)`, `.and_then(\|value\| …)` | A `match` or a `let … else` on the named result. |
 | A closure bound to a name: `let describe = \|location\| …;` | A function. Its parameter list shows everything it uses. |
 | A reborrow: `&*parameter.ty`, `&**result_type` | Bind the reference with its type: `let parameter_type: &Type = &parameter.ty;` |
-| A tuple built only to match on it: `if let (Some(a), false) = (x, flag)` | Nested `if let`, or `let … else` for each value. |
+| A tuple built only to match on it: `if let (Some(a), false) = (x, flag)`, `match (a, b) { … }` | Decide one value at a time: `let … else`, an early return, or a guard on a `match` of one value. |
 | A write through a reference: `*slot = Some(value)` | Return the value; the caller assigns it. |
 | Two `?` in one expression: `meta.value()?.parse()?` | One statement for each step that can fail. |
 

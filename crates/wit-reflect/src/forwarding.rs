@@ -241,7 +241,10 @@ fn resource_types(
     let mut resource_types = HashMap::new();
     for interface in interfaces {
         for definition in &interface.definitions {
-            let (Some(key), Body::Resource(functions)) = (definition.key, &definition.body) else {
+            let Some(key) = definition.key else {
+                continue;
+            };
+            let Body::Resource(functions) = &definition.body else {
                 continue;
             };
             let mut owning_types: Vec<&str> = Vec::new();
@@ -516,30 +519,29 @@ impl<'package> Renderer<'package> {
         let call = format!("{}({argument_list})", function.rust_path);
 
         // 4. The result, in the binding's representation.
-        match (&function.kind, &function.result_type) {
-            (FunctionKind::Resource(MethodKind::Constructor), _) => {
-                let construction = format!("let constructed = {call};");
-                let new_cell = format!("{RESOURCE_CELL}::new(constructed)");
-                self.line(2, &construction);
-                self.line(2, &new_cell);
-            }
-            (_, result_type) if result_type.is_unit() => {
-                let statement = format!("{call};");
-                self.line(2, &statement);
-            }
-            (_, Type::Own(key)) => {
-                let handle = self.binding_type(&Type::Own(*key), module);
-                let creation = format!("let created = {call};");
-                let handle_of_cell = format!("{handle}::new({RESOURCE_CELL}::new(created))");
-                self.line(2, &creation);
-                self.line(2, &handle_of_cell);
-            }
-            (_, _) => {
-                let returned_value = format!("let returned = {call};");
-                let assembled_value = format!("{ASSEMBLE}(returned)");
-                self.line(2, &returned_value);
-                self.line(2, &assembled_value);
-            }
+        let is_constructor = matches!(
+            function.kind,
+            FunctionKind::Resource(MethodKind::Constructor)
+        );
+        if is_constructor {
+            let construction = format!("let constructed = {call};");
+            let new_cell = format!("{RESOURCE_CELL}::new(constructed)");
+            self.line(2, &construction);
+            self.line(2, &new_cell);
+        } else if function.result_type.is_unit() {
+            let statement = format!("{call};");
+            self.line(2, &statement);
+        } else if let Type::Own(key) = &function.result_type {
+            let handle = self.binding_type(&Type::Own(*key), module);
+            let creation = format!("let created = {call};");
+            let handle_of_cell = format!("{handle}::new({RESOURCE_CELL}::new(created))");
+            self.line(2, &creation);
+            self.line(2, &handle_of_cell);
+        } else {
+            let returned_value = format!("let returned = {call};");
+            let assembled_value = format!("{ASSEMBLE}(returned)");
+            self.line(2, &returned_value);
+            self.line(2, &assembled_value);
         }
         self.line(1, "}");
     }

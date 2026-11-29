@@ -106,16 +106,22 @@ impl ComputedField {
                 Err(entry.error("expected `name`, `into` or `with`"))
             }
         })?;
-        match (name, wire_type, function) {
-            (Some(name), Some(wire_type), Some(function)) => Ok(Self {
-                name,
-                wire_type,
-                function,
-            }),
-            _ => Err(meta.error(
-                "a computed field needs `name = \"…\"`, `into = WireType` and `with = function`",
-            )),
-        }
+        let incomplete =
+            "a computed field needs `name = \"…\"`, `into = WireType` and `with = function`";
+        let Some(name) = name else {
+            return Err(meta.error(incomplete));
+        };
+        let Some(wire_type) = wire_type else {
+            return Err(meta.error(incomplete));
+        };
+        let Some(function) = function else {
+            return Err(meta.error(incomplete));
+        };
+        Ok(Self {
+            name,
+            wire_type,
+            function,
+        })
     }
 }
 

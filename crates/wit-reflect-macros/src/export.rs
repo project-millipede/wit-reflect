@@ -215,18 +215,21 @@ fn reject_unused_path(options: &ExportOptions, export: &Export, errors: &mut Err
     let Some(public_path) = &options.public_path else {
         return;
     };
-    match (export, &options.interface) {
-        (Export::Free, Some(_)) => {}
-        (Export::Free, None) => errors.report(
-            public_path,
-            "`path` is read only when the function registers itself; add \
-             `interface = \"…\"`, or give the path to `operation!` instead",
-        ),
-        (Export::Method { .. } | Export::Static | Export::Constructor, _) => errors.report(
+    let is_free = matches!(export, Export::Free);
+    if !is_free {
+        errors.report(
             public_path,
             "`path` applies to a free function; the path of a resource's functions is \
              given on their block, with `#[exports(path = …)]`",
-        ),
+        );
+        return;
+    }
+    if options.interface.is_none() {
+        errors.report(
+            public_path,
+            "`path` is read only when the function registers itself; add \
+             `interface = \"…\"`, or give the path to `operation!` instead",
+        );
     }
 }
 
@@ -259,31 +262,32 @@ fn reject_unsupported_qualifiers(signature: &Signature, errors: &mut Errors) {
 /// A receiver must be `&self` or `&mut self`; `static` and `constructor` apply
 /// only to a function without one.
 fn classify(signature: &Signature, options: &ExportOptions, errors: &mut Errors) -> Export {
-    match (signature.receiver(), &options.association) {
-        (Some(receiver), association) => {
-            if let Some((_, requested_by)) = association {
-                errors.report(
-                    requested_by,
-                    "`static` and `constructor` apply only to functions without `self`",
-                );
-            }
-            let exclusive = match &receiver.kind {
-                ReceiverKind::Reference(_, _, mutability) => mutability.is_some(),
-                _ => {
-                    errors.report(
-                        receiver,
-                        "an exported method must take `&self` or `&mut self`; \
-                         a WIT method borrows its resource",
-                    );
-                    false
-                }
-            };
-            Export::Method { exclusive }
-        }
-        (None, Some((Association::Static, _))) => Export::Static,
-        (None, Some((Association::Constructor, _))) => Export::Constructor,
-        (None, None) => Export::Free,
+    let receiver = signature.receiver();
+    let Some(receiver) = receiver else {
+        return match &options.association {
+            Some((Association::Static, _)) => Export::Static,
+            Some((Association::Constructor, _)) => Export::Constructor,
+            None => Export::Free,
+        };
+    };
+    if let Some((_, requested_by)) = &options.association {
+        errors.report(
+            requested_by,
+            "`static` and `constructor` apply only to functions without `self`",
+        );
     }
+    let exclusive = match &receiver.kind {
+        ReceiverKind::Reference(_, _, mutability) => mutability.is_some(),
+        _ => {
+            errors.report(
+                receiver,
+                "an exported method must take `&self` or `&mut self`; \
+                 a WIT method borrows its resource",
+            );
+            false
+        }
+    };
+    Export::Method { exclusive }
 }
 
 /// Returns `Param::new(..)` expressions for the parameters after the receiver.

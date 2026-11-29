@@ -147,23 +147,26 @@ fn item_map(
     errors: &mut Errors,
 ) -> Option<Path> {
     let is_generic = !input.generics.params.is_empty();
-    match (&container.map, is_generic) {
-        (Some(map), true) => {
+    if let Some(map) = &container.map {
+        if is_generic {
             errors.report(
                 map,
                 "a generic item cannot use a map: its field types may be type parameters; \
                  put a rule on the fields that need one",
             );
+            return None;
+        }
+        return Some(map.clone());
+    }
+    if is_generic {
+        return None;
+    }
+    let crate_map = setting::crate_map();
+    match crate_map {
+        Ok(crate_map) => crate_map,
+        Err(message) => {
+            errors.report(&input.ident, message);
             None
         }
-        (Some(map), false) => Some(map.clone()),
-        (None, true) => None,
-        (None, false) => match setting::crate_map() {
-            Ok(crate_map) => crate_map,
-            Err(message) => {
-                errors.report(&input.ident, message);
-                None
-            }
-        },
     }
 }

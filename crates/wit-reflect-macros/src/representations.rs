@@ -203,12 +203,16 @@ fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
 /// Returns the single, untyped name a stated conversion gives its value.
 fn parameter_name(closure: &ExprClosure) -> Option<&Ident> {
     let mut inputs = closure.inputs.iter();
-    match (inputs.next(), inputs.next()) {
-        (Some(Pat::Ident(name)), None) if name.by_ref.is_none() && name.subpat.is_none() => {
-            Some(&name.ident)
-        }
-        _ => None,
+    let first_input = inputs.next();
+    let second_input = inputs.next();
+    if second_input.is_some() {
+        return None;
     }
+    let Some(Pat::Ident(name)) = first_input else {
+        return None;
+    };
+    let is_plain = name.by_ref.is_none() && name.subpat.is_none();
+    if is_plain { Some(&name.ident) } else { None }
 }
 
 /// Reports a closure conversion that does not name its value with one untyped

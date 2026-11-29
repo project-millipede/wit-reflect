@@ -143,22 +143,23 @@ impl fmt::Display for Expression<'_, '_> {
                 let value_type = self.nested(value);
                 write!(formatter, "option<{value_type}>")
             }
-            Type::Result { ok, err } => match (ok.is_unit(), err.is_unit()) {
-                (true, true) => formatter.write_str("result"),
-                (false, true) => {
-                    let ok_type = self.nested(ok);
-                    write!(formatter, "result<{ok_type}>")
-                }
-                (true, false) => {
-                    let err_type = self.nested(err);
-                    write!(formatter, "result<_, {err_type}>")
-                }
-                (false, false) => {
+            Type::Result { ok, err } => {
+                let has_ok = !ok.is_unit();
+                let has_err = !err.is_unit();
+                if has_ok && has_err {
                     let ok_type = self.nested(ok);
                     let err_type = self.nested(err);
                     write!(formatter, "result<{ok_type}, {err_type}>")
+                } else if has_ok {
+                    let ok_type = self.nested(ok);
+                    write!(formatter, "result<{ok_type}>")
+                } else if has_err {
+                    let err_type = self.nested(err);
+                    write!(formatter, "result<_, {err_type}>")
+                } else {
+                    formatter.write_str("result")
                 }
-            },
+            }
             Type::Tuple(elements) => {
                 formatter.write_str("tuple<")?;
                 let numbered_elements = elements.iter().enumerate();

@@ -402,17 +402,19 @@ fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, Stri
     let type_count = named_types.len();
     let mut remaining_types = named_types.into_iter();
     let first_type = remaining_types.next();
-    match (first_type, type_count) {
-        (Some(only_type), 1) => Ok(only_type),
-        (None, _) => Err(format!(
+    let Some(first_type) = first_type else {
+        return Err(format!(
             "function `{}` returns `{type_name}`, but no registered type has that name",
             function.name
-        )),
-        (Some(_), _) => Err(format!(
+        ));
+    };
+    if type_count != 1 {
+        return Err(format!(
             "function `{}` returns `{type_name}`, which names more than one registered type",
             function.name
-        )),
+        ));
     }
+    Ok(first_type)
 }
 
 /// Exports the function a `function` entry states, with the result

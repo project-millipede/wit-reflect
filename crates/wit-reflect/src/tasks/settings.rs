@@ -204,10 +204,9 @@ impl Settings {
 
         // 3. The output files, each with its default. The WIT file's default
         //    needs the world's name.
-        let wit = match (wit, &world) {
-            (Some(wit), _) => Some(wit),
-            (None, Some(world)) => Some(format!("wit/{world}.wit")),
-            (None, None) => None,
+        let wit = match wit {
+            Some(wit) => Some(wit),
+            None => default_wit_path(world.as_deref()),
         };
         let bindings = match bindings {
             Some(bindings) => bindings,
@@ -225,25 +224,40 @@ impl Settings {
         report_shared_outputs(&outputs, &mut problems);
 
         // 4. The settings, or every problem.
-        match (package, world, wit) {
-            (Some(package), Some(world), Some(wit)) if problems.is_empty() => {
-                let wit_path = directory.join(wit);
-                let bindings_path = directory.join(bindings);
-                let forwarding_path = directory.join(forwarding);
-                Ok(Self {
-                    package,
-                    world,
-                    imports,
-                    exports,
-                    functions,
-                    wit: wit_path,
-                    bindings: bindings_path,
-                    forwarding: forwarding_path,
-                })
-            }
-            _ => Err(problems),
+        if !problems.is_empty() {
+            return Err(problems);
         }
+        // A required key that is missing is one of the problems above.
+        let Some(package) = package else {
+            return Err(problems);
+        };
+        let Some(world) = world else {
+            return Err(problems);
+        };
+        let Some(wit) = wit else {
+            return Err(problems);
+        };
+        let wit_path = directory.join(wit);
+        let bindings_path = directory.join(bindings);
+        let forwarding_path = directory.join(forwarding);
+        Ok(Self {
+            package,
+            world,
+            imports,
+            exports,
+            functions,
+            wit: wit_path,
+            bindings: bindings_path,
+            forwarding: forwarding_path,
+        })
     }
+}
+
+/// Returns the default path of the WIT file, `wit/<world>.wit`, when the
+/// world is known.
+fn default_wit_path(world: Option<&str>) -> Option<String> {
+    let world = world?;
+    Some(format!("wit/{world}.wit"))
 }
 
 /// Returns what is wrong with the output path that `key` gives, if anything.
