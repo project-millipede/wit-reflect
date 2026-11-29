@@ -271,7 +271,9 @@ pub(crate) fn resolve(schema: &Schema) -> Result<ResolvedPackage, SchemaErrors> 
 ///    an undeclared resource are gathered per resource, in recorded order.
 /// 2. Place each undeclared resource in the only interface that reaches it.
 ///    Placing one can make another reachable, so this repeats until a round
-///    places nothing.
+///    places nothing. A round decides every resource against the declarations
+///    as they stand when it starts, so the result does not depend on the
+///    order in which the functions were recorded.
 /// 3. Report a resource that no interface reaches.
 fn attach_resource_methods(
     graph: &TypeGraph,
@@ -302,17 +304,30 @@ fn attach_resource_methods(
     // 2. An undeclared resource joins the only interface that reaches it. Its
     //    own functions can reach another resource, so this repeats until
     //    nothing more is placed.
-    let mut is_placing = true;
-    while is_placing {
-        is_placing = false;
+    loop {
+        // Every resource is decided before any is placed. Placing one inside
+        // the same pass would change what the next one is reached by, and the
+        // outcome would follow the order of the recorded functions.
+        let mut owners = Vec::with_capacity(undeclared.len());
+        for resource in &undeclared {
+            let reaching = reaching_interfaces(graph, &declarations, externals, resource);
+            let owner = match reaching.as_slice() {
+                [position] => Some(*position),
+                _ => None,
+            };
+            owners.push(owner);
+        }
+        let places_no_resource = owners.iter().all(Option::is_none);
+        if places_no_resource {
+            break;
+        }
+
         let mut unplaced = Vec::new();
-        for resource in undeclared {
-            let reaching = reaching_interfaces(graph, &declarations, externals, &resource);
-            if let [position] = reaching.as_slice() {
-                declarations[*position].declared.push(resource);
-                is_placing = true;
-            } else {
-                unplaced.push(resource);
+        let decided_resources = undeclared.into_iter().zip(owners);
+        for (resource, owner) in decided_resources {
+            match owner {
+                Some(position) => declarations[position].declared.push(resource),
+                None => unplaced.push(resource),
             }
         }
         undeclared = unplaced;
