@@ -61,8 +61,10 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     let runtime = runtime_path(options.crate_path.as_ref());
     let ident = &alias.ident;
     let name = kebab_name(ident, options.name.as_ref());
+    let item_name = ident.to_string();
     let registration = registration(
         &runtime,
+        &item_name,
         &quote! { schema.name_instantiation::<#ident>(#name); },
     );
     Ok(quote! {

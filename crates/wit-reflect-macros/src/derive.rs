@@ -146,8 +146,10 @@ pub(crate) fn interface_registration(
         return TokenStream::new();
     }
     let ident = &input.ident;
+    let item_name = ident.to_string();
     registration(
         runtime,
+        &item_name,
         &quote! { schema.interface(#interface).#declare::<#ident>(); },
     )
 }

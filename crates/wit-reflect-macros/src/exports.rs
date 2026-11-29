@@ -180,7 +180,16 @@ fn expand_block(
         };
         declarations.push(declaration);
     }
-    let registration = registration(runtime, &quote! { #(#declarations)* });
+    // Two blocks of one resource export different functions, so the
+    // functions are part of what the registration is named by.
+    let mut function_names = Vec::with_capacity(marked_functions.len());
+    for function in &marked_functions {
+        let function_name = function.ident.to_string();
+        function_names.push(function_name);
+    }
+    let joined_names = function_names.join(",");
+    let item_name = format!("{resource}::{joined_names}");
+    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
     Ok(quote! {
         #block
 
@@ -270,7 +279,14 @@ fn expand_trait(
     errors.finish()?;
 
     // 3. The trait, its companions and the registration.
-    let registration = registration(runtime, &quote! { #(#declarations)* });
+    let mut function_names = Vec::with_capacity(options.listed.len());
+    for function in &options.listed {
+        let function_name = function.to_string();
+        function_names.push(function_name);
+    }
+    let joined_names = function_names.join(",");
+    let item_name = format!("{}::{joined_names}", declaration.ident);
+    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
     Ok(quote! {
         #declaration
 
