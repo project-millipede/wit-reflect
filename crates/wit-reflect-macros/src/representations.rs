@@ -58,7 +58,8 @@ impl Parse for Declaration {
         braced!(body in input);
         let mut groups = Vec::new();
         while !body.is_empty() {
-            groups.push(body.parse()?);
+            let group = body.parse()?;
+            groups.push(group);
         }
         Ok(Self {
             attributes,

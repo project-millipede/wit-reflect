@@ -149,7 +149,8 @@ impl ContainerAttributes {
                 Ok(())
             } else if meta.path.is_ident("display") {
                 let name = parse_value(&meta)?;
-                parsed.computed_fields.push(ComputedField::display(name));
+                let computed_field = ComputedField::display(name);
+                parsed.computed_fields.push(computed_field);
                 Ok(())
             } else if meta.path.is_ident("skip") {
                 meta.parse_nested_meta(|entry| {

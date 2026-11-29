@@ -180,15 +180,12 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
         Some(interface) => {
             let rust_path = public_path(options.public_path.as_ref(), &signature.ident, None);
             let item_name = signature.ident.to_string();
-            registration(
-                &runtime,
-                &item_name,
-                &quote! {
-                    schema
-                        .interface(#interface)
-                        .function(#runtime::Operation::new(#companion, #rust_path));
-                },
-            )
+            let declaration = quote! {
+                schema
+                    .interface(#interface)
+                    .function(#runtime::Operation::new(#companion, #rust_path));
+            };
+            registration(&runtime, &item_name, &declaration)
         }
         None => TokenStream::new(),
     };

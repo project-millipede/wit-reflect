@@ -171,8 +171,8 @@ without a discussion.
 
 | Avoid | Write instead |
 | --- | --- |
-| A call or macro inside a call: `list.push(build(x))` | `let item = build(x);` then `list.push(item);` |
-| Adaptors in a `for` line: `for (i, x) in a.iter().zip(b).enumerate()` | Name the collection first, then loop over the name. |
+| A call that takes arguments, or a macro, inside a call: `list.push(build(x))`, `lines.push(format!(…))` | `let item = build(x);` then `list.push(item);` |
+| A collection built in a `for` line: `for (i, x) in a.iter().enumerate()`, `for word in name.split('-')` | Name the collection first, then loop over the name. |
 | A closure that transforms or forwards the items of an iterator: `.map(\|field\| field.parts_type(runtime))`, `.filter_map(…)`, `.flat_map(…)`, `.fold(…)` | A `for` loop that pushes each result. |
 | A closure that handles a `Result` or chains an `Option`: `.map_err(\|error\| …)`, `.and_then(\|value\| …)` | A `match` or a `let … else` on the named result. |
 | A closure bound to a name: `let describe = \|location\| …;` | A function. Its parameter list shows everything it uses. |
@@ -190,7 +190,10 @@ These stay as they are:
 - A `*` that reads a small copied value: `*key`, `*position`.
 - A collector: a function that reports into `errors: &mut Vec<_>`. It is how
   every problem of one declaration is reported together.
-- Getters, `.len()`, and `Some`, `Ok` and `Err` around a value.
+- A call without arguments: `list.len()`, `name.to_owned()`, `Vec::new()`. It
+  counts as a value, as an argument and in a `for` line.
+- A constructor around values: `Some`, `Ok`, `Err`, an enum variant or a tuple
+  struct, such as `Escaped(name)`.
 - Fully qualified calls in generated code (section 2).
 
 A readability change keeps behaviour: the same operations run in the same

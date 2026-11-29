@@ -131,7 +131,9 @@ impl Settings {
             });
         };
 
-        let directory = manifest.parent().unwrap_or(Path::new(""));
+        let parent = manifest.parent();
+        let no_directory = Path::new("");
+        let directory = parent.unwrap_or(no_directory);
         let parse_result = Self::parse(settings_table, directory);
         match parse_result {
             Ok(settings) => Ok(settings),
@@ -316,11 +318,14 @@ fn parse_exports(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Export> 
                     exports.push(Export { interface, name });
                 }
             }
-            _ => problems.push(format!(
-                "entry {} of `exports` must be an interface name or a table \
-                 with `interface` and `name`",
-                position + 1
-            )),
+            _ => {
+                let problem = format!(
+                    "entry {} of `exports` must be an interface name or a table \
+                     with `interface` and `name`",
+                    position + 1
+                );
+                problems.push(problem);
+            }
         }
     }
     exports
@@ -334,7 +339,8 @@ fn parse_functions(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Functi
     for (position, value) in numbered_values {
         let subject = format!("`[[function]]` entry {}", position + 1);
         let Value::Table(table) = value else {
-            problems.push(format!("{subject} must be a table"));
+            let problem = format!("{subject} must be a table");
+            problems.push(problem);
             continue;
         };
         let mut entries = Entries::of(table, &subject, problems);
@@ -430,7 +436,8 @@ impl<'problems> Entries<'problems> {
     /// Returns the string at `key`; a missing key is a problem.
     fn required_string(&mut self, key: &str) -> Option<String> {
         if !self.table.contains_key(key) {
-            self.report(format!("`{key}` is missing in {}", self.subject));
+            let problem = format!("`{key}` is missing in {}", self.subject);
+            self.report(problem);
             return None;
         }
         self.string(key)

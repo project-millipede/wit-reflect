@@ -135,18 +135,29 @@ impl fmt::Display for Expression<'_, '_> {
             Type::F64 => formatter.write_str("f64"),
             Type::Char => formatter.write_str("char"),
             Type::String => formatter.write_str("string"),
-            Type::List(element) => write!(formatter, "list<{}>", self.nested(element)),
-            Type::Option(value) => write!(formatter, "option<{}>", self.nested(value)),
+            Type::List(element) => {
+                let element_type = self.nested(element);
+                write!(formatter, "list<{element_type}>")
+            }
+            Type::Option(value) => {
+                let value_type = self.nested(value);
+                write!(formatter, "option<{value_type}>")
+            }
             Type::Result { ok, err } => match (ok.is_unit(), err.is_unit()) {
                 (true, true) => formatter.write_str("result"),
-                (false, true) => write!(formatter, "result<{}>", self.nested(ok)),
-                (true, false) => write!(formatter, "result<_, {}>", self.nested(err)),
-                (false, false) => write!(
-                    formatter,
-                    "result<{}, {}>",
-                    self.nested(ok),
-                    self.nested(err)
-                ),
+                (false, true) => {
+                    let ok_type = self.nested(ok);
+                    write!(formatter, "result<{ok_type}>")
+                }
+                (true, false) => {
+                    let err_type = self.nested(err);
+                    write!(formatter, "result<_, {err_type}>")
+                }
+                (false, false) => {
+                    let ok_type = self.nested(ok);
+                    let err_type = self.nested(err);
+                    write!(formatter, "result<{ok_type}, {err_type}>")
+                }
             },
             Type::Tuple(elements) => {
                 formatter.write_str("tuple<")?;
@@ -155,13 +166,23 @@ impl fmt::Display for Expression<'_, '_> {
                     if position > 0 {
                         formatter.write_str(", ")?;
                     }
-                    write!(formatter, "{}", self.nested(element))?;
+                    let element_type = self.nested(element);
+                    write!(formatter, "{element_type}")?;
                 }
                 formatter.write_str(">")
             }
-            Type::Named(key) => write!(formatter, "{}", self.name(*key)),
-            Type::Own(key) => write!(formatter, "own<{}>", self.name(*key)),
-            Type::Borrow(key) => write!(formatter, "borrow<{}>", self.name(*key)),
+            Type::Named(key) => {
+                let name = self.name(*key);
+                write!(formatter, "{name}")
+            }
+            Type::Own(key) => {
+                let name = self.name(*key);
+                write!(formatter, "own<{name}>")
+            }
+            Type::Borrow(key) => {
+                let name = self.name(*key);
+                write!(formatter, "borrow<{name}>")
+            }
         }
     }
 }
@@ -216,8 +237,8 @@ impl InterfaceScope<'_, '_> {
         let mut functions = Vec::with_capacity(declaration.functions.len());
         for declared in &declaration.functions {
             let function = &declared.function;
-            self.namespace
-                .claim(function.name, format!("the function `{}`", function.name));
+            let origin = format!("the function `{}`", function.name);
+            self.namespace.claim(function.name, origin);
             let resolved_function =
                 self.names
                     .function(function, FunctionKind::Free, declared.rust_path);
@@ -243,7 +264,8 @@ impl InterfaceScope<'_, '_> {
             || format!("the type `{}`", key.rust_name()),
             self.errors,
         );
-        self.namespace.claim(name, format!("`{}`", key.rust_name()));
+        let origin = format!("`{}`", key.rust_name());
+        self.namespace.claim(name, origin);
 
         let body = match definition.kind() {
             TypeDefKind::Record(fields) => {
@@ -334,8 +356,8 @@ impl InterfaceScope<'_, '_> {
             || format!("the cases of `{}`", key.rust_name()),
             self.errors,
         );
-        self.namespace
-            .claim(&cases_name, format!("the cases of `{}`", key.rust_name()));
+        let origin = format!("the cases of `{}`", key.rust_name());
+        self.namespace.claim(&cases_name, origin);
 
         let resolved_cases = self.cases(key, &cases_name, cases);
         let carries_data = resolved_cases.iter().any(|case| case.payload.is_some());
@@ -377,8 +399,8 @@ impl InterfaceScope<'_, '_> {
                     || format!("the payload record of `{case_owner}`"),
                     self.errors,
                 );
-                self.namespace
-                    .claim(&payload_name, format!("the payload of `{case_owner}`"));
+                let origin = format!("the payload of `{case_owner}`");
+                self.namespace.claim(&payload_name, origin);
 
                 let payload_reference = Escaped(&payload_name).to_string();
                 let resolved_fields = resolve_fields(fields, self.names);

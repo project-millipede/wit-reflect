@@ -161,7 +161,8 @@ impl TypeGraph {
     /// [`TypeGraph::define`] returns it.
     #[cfg(all(feature = "tasks", not(target_family = "wasm")))]
     pub(crate) fn reference(&self, key: TypeKey) -> Type {
-        reference_to(key, self.definition(key))
+        let definition = self.definition(key);
+        reference_to(key, definition)
     }
 
     /// Returns every cycle found, as Rust type names from the outer occurrence

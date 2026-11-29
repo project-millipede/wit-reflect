@@ -29,11 +29,8 @@ pub(crate) fn interface_registration(
     }
     let ident = &input.ident;
     let item_name = ident.to_string();
-    registration(
-        runtime,
-        &item_name,
-        &quote! { schema.interface(#interface).#declare::<#ident>(); },
-    )
+    let declaration = quote! { schema.interface(#interface).#declare::<#ident>(); };
+    registration(runtime, &item_name, &declaration)
 }
 
 /// Reports every lifetime parameter: a boundary value owns its data, so its

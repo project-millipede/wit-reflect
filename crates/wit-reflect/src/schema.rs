@@ -383,10 +383,11 @@ fn declare<'declared, T: WitType>(
     name: Option<&str>,
 ) -> &'declared mut DeclaredType {
     let ty = T::wit_type(graph);
+    let name = name.map(str::to_owned);
     declared.push(DeclaredType {
         rust_name: type_name::<T>(),
         ty,
-        name: name.map(str::to_owned),
+        name,
         methods: Vec::new(),
     });
     let position = declared.len() - 1;
@@ -551,9 +552,10 @@ impl WorldBuilder<'_> {
 
     /// Adds an import or export of `target`, optionally named `label`.
     fn add(&mut self, direction: Direction, label: Option<&str>, target: &str) -> &mut Self {
+        let label = label.map(str::to_owned);
         self.world.items.push(WorldItem {
             direction,
-            label: label.map(str::to_owned),
+            label,
             target: target.to_owned(),
         });
         self

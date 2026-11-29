@@ -209,7 +209,8 @@ fn expand_block(
     }
     let joined_names = function_names.join(",");
     let item_name = format!("{resource}::{joined_names}");
-    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
+    let all_declarations = quote! { #(#declarations)* };
+    let registration = registration(runtime, &item_name, &all_declarations);
     Ok(quote! {
         #block
 
@@ -283,18 +284,20 @@ fn expand_trait(
         let reflected = reflected_function(&function.sig, &function.attrs, runtime, &mut errors);
         let companion = companion_ident(listed);
         let function_suffix = format!(">::{listed}");
-        companions.push(quote! {
+        let companion_function = quote! {
             #[allow(dead_code)]
             fn #companion(graph: &mut #runtime::TypeGraph) -> #runtime::Function {
                 #reflected
             }
-        });
-        declarations.push(quote! {
+        };
+        let declaration = quote! {
             schema.interface(#interface).function(#runtime::Operation::new(
                 #companion,
                 ::core::concat!("<Component as ", #trait_path, #function_suffix),
             ));
-        });
+        };
+        companions.push(companion_function);
+        declarations.push(declaration);
     }
     errors.finish()?;
 
@@ -306,7 +309,8 @@ fn expand_trait(
     }
     let joined_names = function_names.join(",");
     let item_name = format!("{}::{joined_names}", declaration.ident);
-    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
+    let all_declarations = quote! { #(#declarations)* };
+    let registration = registration(runtime, &item_name, &all_declarations);
     Ok(quote! {
         #declaration
 

@@ -178,9 +178,12 @@ impl ComputedParts {
                 ..
             } = computed_field;
             let variable = format_ident!("__wit_computed_{position}");
-            computations.push(quote! { let #variable: #wire_type = (#function)(&#whole); });
-            types.push(quote! { <#wire_type as #runtime::lower::Lower>::Parts });
-            values.push(quote! { #runtime::lower::Lower::lower(#variable) });
+            let computation = quote! { let #variable: #wire_type = (#function)(&#whole); };
+            let parts_type = quote! { <#wire_type as #runtime::lower::Lower>::Parts };
+            let value = quote! { #runtime::lower::Lower::lower(#variable) };
+            computations.push(computation);
+            types.push(parts_type);
+            values.push(value);
         }
         Self {
             computations,

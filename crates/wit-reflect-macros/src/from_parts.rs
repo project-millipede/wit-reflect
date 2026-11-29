@@ -115,20 +115,24 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
         match &variant.fields {
             // A unit case has the part `()`.
             Fields::Unit => {
-                bounds.push(quote! { (): #lower::FromParts<#parameter> });
-                arms.push(quote! {
+                let bound = quote! { (): #lower::FromParts<#parameter> };
+                let arm = quote! {
                     #choice => {
                         let (): () = #lower::FromParts::from_parts(parts);
                         Self::#case
                     }
-                });
+                };
+                bounds.push(bound);
+                arms.push(arm);
             }
             Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
                 let payload_type = &fields.unnamed[0].ty;
-                bounds.push(quote! { #payload_type: #lower::FromParts<#parameter> });
-                arms.push(quote! {
+                let bound = quote! { #payload_type: #lower::FromParts<#parameter> };
+                let arm = quote! {
                     #choice => Self::#case(#lower::FromParts::from_parts(parts))
-                });
+                };
+                bounds.push(bound);
+                arms.push(arm);
             }
             // wit-bindgen generates no other case shape.
             _ => return None,

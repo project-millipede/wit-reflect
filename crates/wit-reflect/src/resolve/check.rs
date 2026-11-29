@@ -320,9 +320,8 @@ fn check_members(
 /// Reports a unit type in `ty` outside a `result` side.
 fn check_value_type(owner: &str, ty: &Type, errors: &mut Vec<SchemaError>) {
     if has_misplaced_unit(ty) {
-        errors.push(SchemaError::UnitOutsideResult {
-            subject: format!("`{owner}`"),
-        });
+        let subject = format!("`{owner}`");
+        errors.push(SchemaError::UnitOutsideResult { subject });
     }
 }
 

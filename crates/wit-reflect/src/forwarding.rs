@@ -216,13 +216,16 @@ impl ResolvedPackage {
     /// interface's identity: `exports::<namespace>::<package>::<interface>`.
     fn binding_module(&self, item: &ResolvedWorldItem, interface: &Interface) -> String {
         match &item.label {
-            Some(label) => format!("crate::exports::{}", rust_ident(label)),
-            None => format!(
-                "crate::exports::{}::{}::{}",
-                rust_ident(self.name.namespace()),
-                rust_ident(self.name.name()),
-                rust_ident(&interface.name)
-            ),
+            Some(label) => {
+                let label_module = rust_ident(label);
+                format!("crate::exports::{label_module}")
+            }
+            None => {
+                let namespace_module = rust_ident(self.name.namespace());
+                let package_module = rust_ident(self.name.name());
+                let interface_module = rust_ident(&interface.name);
+                format!("crate::exports::{namespace_module}::{package_module}::{interface_module}")
+            }
         }
     }
 }
@@ -257,10 +260,16 @@ fn resource_types(
                 [owning_type] => {
                     resource_types.insert(key, (*owning_type).to_owned());
                 }
-                _ => errors.push(GenerationError::MixedResourceTypes {
-                    resource: definition.name.clone(),
-                    types: owning_types.into_iter().map(str::to_owned).collect(),
-                }),
+                _ => {
+                    let mut types = Vec::with_capacity(owning_types.len());
+                    for owning_type in owning_types {
+                        types.push(owning_type.to_owned());
+                    }
+                    errors.push(GenerationError::MixedResourceTypes {
+                        resource: definition.name.clone(),
+                        types,
+                    });
+                }
             }
         }
     }
@@ -342,14 +351,16 @@ impl<'package> Renderer<'package> {
         }
 
         self.blank();
-        self.line(0, &format!("impl {module}::Guest for Component {{"));
+        let guest_impl = format!("impl {module}::Guest for Component {{");
+        self.line(0, &guest_impl);
         let mut needs_separator = false;
         for (resource, _) in &resources {
             let Some(cell) = self.resource_cell(resource) else {
                 continue;
             };
             let type_name = rust_type_name(&resource.name);
-            self.line(1, &format!("type {type_name} = {cell};"));
+            let associated_type = format!("type {type_name} = {cell};");
+            self.line(1, &associated_type);
             needs_separator = true;
         }
         for function in &interface.functions {
@@ -369,9 +380,10 @@ impl<'package> Renderer<'package> {
             let Some(cell) = self.resource_cell(resource) else {
                 continue;
             };
-            let trait_name = format!("Guest{}", rust_type_name(&resource.name));
+            let type_name = rust_type_name(&resource.name);
+            let resource_impl = format!("impl {module}::Guest{type_name} for {cell} {{");
             self.blank();
-            self.line(0, &format!("impl {module}::{trait_name} for {cell} {{"));
+            self.line(0, &resource_impl);
             let numbered_functions = functions.iter().enumerate();
             for (position, function) in numbered_functions {
                 if position > 0 {
@@ -469,8 +481,10 @@ impl<'package> Renderer<'package> {
             }
             let name = rust_ident(param.name);
             let binding_type = self.binding_type(&param.reflected, module);
-            parameters.push(format!("{name}: {binding_type}"));
-            arguments.push(self.argument(param, &name, &mut preparations));
+            let parameter = format!("{name}: {binding_type}");
+            parameters.push(parameter);
+            let argument = self.argument(param, &name, &mut preparations);
+            arguments.push(argument);
         }
         let parameter_list = parameters.join(", ");
 
@@ -498,25 +512,33 @@ impl<'package> Renderer<'package> {
         for preparation in preparations {
             self.line(2, &preparation);
         }
-        let call = format!("{}({})", function.rust_path, arguments.join(", "));
+        let argument_list = arguments.join(", ");
+        let call = format!("{}({argument_list})", function.rust_path);
 
         // 4. The result, in the binding's representation.
         match (&function.kind, &function.result_type) {
             (FunctionKind::Resource(MethodKind::Constructor), _) => {
-                self.line(2, &format!("let constructed = {call};"));
-                self.line(2, &format!("{RESOURCE_CELL}::new(constructed)"));
+                let construction = format!("let constructed = {call};");
+                let new_cell = format!("{RESOURCE_CELL}::new(constructed)");
+                self.line(2, &construction);
+                self.line(2, &new_cell);
             }
             (_, result_type) if result_type.is_unit() => {
-                self.line(2, &format!("{call};"));
+                let statement = format!("{call};");
+                self.line(2, &statement);
             }
             (_, Type::Own(key)) => {
                 let handle = self.binding_type(&Type::Own(*key), module);
-                self.line(2, &format!("let created = {call};"));
-                self.line(2, &format!("{handle}::new({RESOURCE_CELL}::new(created))"));
+                let creation = format!("let created = {call};");
+                let handle_of_cell = format!("{handle}::new({RESOURCE_CELL}::new(created))");
+                self.line(2, &creation);
+                self.line(2, &handle_of_cell);
             }
             (_, _) => {
-                self.line(2, &format!("let returned = {call};"));
-                self.line(2, &format!("{ASSEMBLE}(returned)"));
+                let returned_value = format!("let returned = {call};");
+                let assembled_value = format!("{ASSEMBLE}(returned)");
+                self.line(2, &returned_value);
+                self.line(2, &assembled_value);
             }
         }
         self.line(1, "}");
@@ -541,8 +563,10 @@ impl<'package> Renderer<'package> {
                     String::new()
                 }
             };
-            preparations.push(format!("let {name} = {name}.get::<{cell}>();"));
-            preparations.push(format!("let {name} = {name}.borrow();"));
+            let cell_of_handle = format!("let {name} = {name}.get::<{cell}>();");
+            let borrowed_resource = format!("let {name} = {name}.borrow();");
+            preparations.push(cell_of_handle);
+            preparations.push(borrowed_resource);
             return format!("&{name}");
         }
         if param.by_reference {
@@ -591,19 +615,18 @@ impl<'package> Renderer<'package> {
             Type::Char => "char".to_owned(),
             Type::String => "::std::string::String".to_owned(),
             Type::List(element) => {
-                format!("::std::vec::Vec<{}>", self.binding_type(element, module))
+                let element_type = self.binding_type(element, module);
+                format!("::std::vec::Vec<{element_type}>")
             }
             Type::Option(value) => {
-                format!(
-                    "::core::option::Option<{}>",
-                    self.binding_type(value, module)
-                )
+                let value_type = self.binding_type(value, module);
+                format!("::core::option::Option<{value_type}>")
             }
-            Type::Result { ok, err } => format!(
-                "::core::result::Result<{}, {}>",
-                self.binding_type(ok, module),
-                self.binding_type(err, module)
-            ),
+            Type::Result { ok, err } => {
+                let ok_type = self.binding_type(ok, module);
+                let err_type = self.binding_type(err, module);
+                format!("::core::result::Result<{ok_type}, {err_type}>")
+            }
             Type::Tuple(elements) => {
                 let mut element_types = Vec::with_capacity(elements.len());
                 for element in elements {
@@ -612,7 +635,10 @@ impl<'package> Renderer<'package> {
                 }
                 match element_types.as_slice() {
                     [only_type] => format!("({only_type},)"),
-                    _ => format!("({})", element_types.join(", ")),
+                    _ => {
+                        let type_list = element_types.join(", ");
+                        format!("({type_list})")
+                    }
                 }
             }
             // The bindings use an unchanged type itself, under its own path.

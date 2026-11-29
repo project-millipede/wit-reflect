@@ -22,7 +22,8 @@ impl Shape<'_> {
         match self {
             Self::Record(fields) => {
                 let mut field_definitions = computed_field_definitions(container, runtime);
-                field_definitions.extend(record_field_definitions(fields, runtime));
+                let record_definitions = record_field_definitions(fields, runtime);
+                field_definitions.extend(record_definitions);
                 quote! {
                     graph.define::<Self>(|graph| {
                         #runtime::TypeDef::record(#name, ::std::vec![#(#field_definitions),*]) #docs

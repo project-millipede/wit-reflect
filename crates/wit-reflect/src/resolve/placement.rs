@@ -47,12 +47,15 @@ pub(super) fn attach_resource_methods(
         let declaration = find_declaration(&mut declarations, &mut undeclared, resource_key);
         match declaration {
             Some(declaration) => declaration.methods.push(recorded.method.clone()),
-            None => undeclared.push(DeclaredType {
-                rust_name: recorded.rust_name,
-                ty: recorded.resource.clone(),
-                name: None,
-                methods: vec![recorded.method.clone()],
-            }),
+            None => {
+                let methods = vec![recorded.method.clone()];
+                undeclared.push(DeclaredType {
+                    rust_name: recorded.rust_name,
+                    ty: recorded.resource.clone(),
+                    name: None,
+                    methods,
+                });
+            }
         }
     }
 
@@ -417,7 +420,10 @@ impl<'schema> Placement<'schema> {
             match known_type {
                 Some((_, _, given_names)) if given_names.contains(&name) => {}
                 Some((_, _, given_names)) => given_names.push(name),
-                None => names_by_type.push((key, declared.rust_name, vec![name])),
+                None => {
+                    let given_names = vec![name];
+                    names_by_type.push((key, declared.rust_name, given_names));
+                }
             }
         }
 
