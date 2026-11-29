@@ -173,7 +173,7 @@ without a discussion.
 | --- | --- |
 | A call that takes arguments, or a macro, inside a call: `list.push(build(x))`, `lines.push(format!(…))` | `let item = build(x);` then `list.push(item);` |
 | A collection built in a `for` line: `for (i, x) in a.iter().enumerate()`, `for word in name.split('-')` | Name the collection first, then loop over the name. |
-| A closure that transforms or forwards the items of an iterator: `.map(\|field\| field.parts_type(runtime))`, `.filter_map(…)`, `.flat_map(…)`, `.fold(…)` | A `for` loop that pushes each result. |
+| A closure that transforms, selects or forwards the items of an iterator: `.map(\|field\| field.parts_type(runtime))`, `.filter(…)`, `.filter_map(…)`, `.find_map(…)`, `.flat_map(…)`, `.fold(…)` | A `for` loop that pushes each result, or returns the one it looks for. |
 | A closure that handles a `Result` or chains an `Option`: `.map_err(\|error\| …)`, `.and_then(\|value\| …)` | A `match` or a `let … else` on the named result. |
 | A closure bound to a name: `let describe = \|location\| …;` | A function. Its parameter list shows everything it uses. |
 | A reborrow: `&*parameter.ty`, `&**result_type` | Bind the reference with its type: `let parameter_type: &Type = &parameter.ty;` |
@@ -183,8 +183,9 @@ without a discussion.
 
 These stay as they are:
 
-- A closure that an API takes as a callback, such as `syn::meta::parser(|meta| …)`,
-  and a one-line predicate given to `any`, `all`, `find` or `position`.
+- A closure that an API takes as a callback, such as `syn::meta::parser(|meta| …)`
+  or `sort_by_key(|item| item.position)`, and a one-line predicate given to
+  `any`, `all`, `find`, `position` or `is_some_and`.
 - A one-line projection given to `Option::map`, such as
   `rule.map(|declared| declared.rule)`. Clippy asks for this form (`manual_map`).
 - A `*` that reads a small copied value: `*key`, `*position`.

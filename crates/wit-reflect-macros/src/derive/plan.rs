@@ -343,8 +343,14 @@ impl<'input> Shape<'input> {
 /// Returns the fields that are exported, in declaration order.
 pub(super) fn exported_fields<'plans, 'input>(
     fields: &'plans [FieldPlan<'input>],
-) -> impl Iterator<Item = &'plans FieldPlan<'input>> {
-    fields.iter().filter(|field| !field.is_skipped())
+) -> Vec<&'plans FieldPlan<'input>> {
+    let mut exported = Vec::with_capacity(fields.len());
+    for field in fields {
+        if !field.is_skipped() {
+            exported.push(field);
+        }
+    }
+    exported
 }
 
 /// Applies the item's `skip(…)` list: each field it names is not exported.

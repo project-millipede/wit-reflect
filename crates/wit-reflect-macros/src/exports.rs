@@ -18,7 +18,7 @@ use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{
     Attribute, Ident, ImplItem, ImplItemFn, Item, ItemImpl, ItemTrait, LitStr, Meta, Path, Token,
-    TraitItem, Type, parse_quote,
+    TraitItem, TraitItemFn, Type, parse_quote,
 };
 
 use crate::attributes::{Errors, parse_once};
@@ -265,10 +265,7 @@ fn expand_trait(
     let mut companions = Vec::new();
     let mut declarations = Vec::new();
     for listed in &options.listed {
-        let function = declaration.items.iter().find_map(|item| match item {
-            TraitItem::Fn(function) if function.sig.ident == *listed => Some(function),
-            _ => None,
-        });
+        let function = trait_function(declaration, listed);
         let Some(function) = function else {
             errors.report(listed, "this trait has no function of that name");
             continue;
@@ -338,10 +335,7 @@ fn mark_listed_functions(
         None => parse_quote!(#[#runtime::export]),
     };
     for listed in &options.listed {
-        let function = block.items.iter_mut().find_map(|item| match item {
-            ImplItem::Fn(function) if function.sig.ident == *listed => Some(function),
-            _ => None,
-        });
+        let function = block_function(block, listed);
         let Some(function) = function else {
             errors.report(listed, "this block has no function of that name");
             continue;
@@ -361,14 +355,44 @@ fn mark_listed_functions(
     }
 }
 
+/// Returns the function of the trait that is named `name`, if it has one.
+fn trait_function<'declaration>(
+    declaration: &'declaration ItemTrait,
+    name: &Ident,
+) -> Option<&'declaration TraitItemFn> {
+    for item in &declaration.items {
+        if let TraitItem::Fn(function) = item {
+            if function.sig.ident == *name {
+                return Some(function);
+            }
+        }
+    }
+    None
+}
+
+/// Returns the function of the block that is named `name`, if it has one.
+fn block_function<'block>(
+    block: &'block mut ItemImpl,
+    name: &Ident,
+) -> Option<&'block mut ImplItemFn> {
+    for item in &mut block.items {
+        if let ImplItem::Fn(function) = item {
+            if function.sig.ident == *name {
+                return Some(function);
+            }
+        }
+    }
+    None
+}
+
 /// Returns the name of the type the block implements, when it is a plain path.
 fn resource_ident<'block>(self_type: &'block Type, errors: &mut Errors) -> Option<&'block Ident> {
-    let plain_segment = match self_type {
-        Type::Path(type_path) if type_path.qself.is_none() => type_path
-            .path
-            .segments
-            .last()
-            .filter(|segment| segment.arguments.is_none()),
+    let last_segment = match self_type {
+        Type::Path(type_path) if type_path.qself.is_none() => type_path.path.segments.last(),
+        _ => None,
+    };
+    let plain_segment = match last_segment {
+        Some(segment) if segment.arguments.is_none() => Some(segment),
         _ => None,
     };
     match plain_segment {
