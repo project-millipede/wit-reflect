@@ -119,7 +119,8 @@ fn variant_case_definitions(cases: &[CasePlan<'_>], runtime: &Path) -> Vec<Token
 /// Returns `Field::new(..)` expressions for the exported fields, in order.
 fn record_field_definitions(fields: &[FieldPlan<'_>], runtime: &Path) -> Vec<TokenStream> {
     let mut field_definitions = Vec::new();
-    for field in exported_fields(fields) {
+    let exported = exported_fields(fields);
+    for field in exported {
         let name = &field.name;
         let wire_type = field.reflection(runtime);
         let docs = with_docs(&field.field.attrs);

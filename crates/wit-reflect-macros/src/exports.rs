@@ -340,9 +340,7 @@ fn mark_listed_functions(
             errors.report(listed, "this block has no function of that name");
             continue;
         };
-        let is_marked = function.attrs.iter().any(|attribute| {
-            names_export(attribute.path()) || export_in_cfg_attr(attribute).is_some()
-        });
+        let is_marked = function.attrs.iter().any(is_export_mark);
         if is_marked {
             errors.report(
                 listed,
@@ -455,6 +453,17 @@ fn export_conditions(function: &ImplItemFn, errors: &mut Errors) -> Option<Vec<T
     is_marked.then_some(conditions)
 }
 
+/// Returns whether `attribute` is the `export` mark, written directly or
+/// inside a `cfg_attr`.
+fn is_export_mark(attribute: &Attribute) -> bool {
+    names_export(attribute.path()) || export_in_cfg_attr(attribute).is_some()
+}
+
+/// Returns whether `token` is the word `static` or `constructor`.
+fn is_association_word(token: &TokenTree) -> bool {
+    matches!(token, TokenTree::Ident(word) if word == "static" || word == "constructor")
+}
+
 /// Returns whether `path` names the `export` attribute, under any prefix.
 fn names_export(path: &Path) -> bool {
     path.segments
@@ -488,9 +497,10 @@ fn require_resource_function(function: &ImplItemFn, export: &Meta, errors: &mut 
         return;
     }
     let states_association = match export {
-        Meta::List(arguments) => arguments.tokens.clone().into_iter().any(|token| {
-            matches!(&token, TokenTree::Ident(word) if word == "static" || word == "constructor")
-        }),
+        Meta::List(arguments) => {
+            let tokens = arguments.tokens.clone();
+            tokens.into_iter().any(|token| is_association_word(&token))
+        }
         Meta::Path(_) | Meta::NameValue(_) => false,
     };
     if !states_association {

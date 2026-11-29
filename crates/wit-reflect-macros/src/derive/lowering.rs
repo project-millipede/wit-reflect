@@ -38,7 +38,8 @@ impl Shape<'_> {
                     types: mut part_types,
                     values: mut part_values,
                 } = computed;
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_parts_type = field.parts_type(runtime);
                     part_types.push(field_parts_type);
                     let field_value = field.lowered(runtime);
@@ -338,7 +339,8 @@ impl CasePlan<'_> {
             }
             CasePayload::Record { fields, .. } => {
                 let mut field_parts = Vec::new();
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_part = field.parts_type(runtime);
                     field_parts.push(field_part);
                 }
@@ -371,7 +373,8 @@ impl CasePlan<'_> {
             CasePayload::Record { fields, .. } => {
                 let patterns = fields.iter().map(FieldPlan::named_pattern);
                 let mut field_values = Vec::new();
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_value = field.lowered(runtime);
                     field_values.push(field_value);
                 }

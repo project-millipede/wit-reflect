@@ -302,13 +302,15 @@ fn recursive_types_are_reported() -> Result<(), Box<dyn Error>> {
     let resolution = schema.resolve();
 
     let errors = resolution.expect_err("a recursive type must not resolve");
-    let reports_cycle = errors.iter().any(|error| {
-        matches!(
-            error,
-            SchemaError::RecursiveType { cycle }
-                if cycle.len() == 2 && cycle.iter().all(|name| name.ends_with("Directory"))
-        )
-    });
+    let mut reports_cycle = false;
+    for error in &errors {
+        if let SchemaError::RecursiveType { cycle } = error {
+            let names_directory = cycle.iter().all(|name| name.ends_with("Directory"));
+            if cycle.len() == 2 && names_directory {
+                reports_cycle = true;
+            }
+        }
+    }
     assert!(reports_cycle, "unexpected errors: {errors}");
     Ok(())
 }

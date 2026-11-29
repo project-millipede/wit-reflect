@@ -122,14 +122,15 @@ fn marked_items_declare_the_package_a_schema_program_would() -> Result<(), Box<d
         .resource::<Session>()
         .method(operation!(registry::Session::inspect))
         .method(operation!(registry::Session::reset));
+    let restore_session = Operation::new(
+        restore_session_signature,
+        "<Component as registry::SessionSource>::restore_session",
+    );
     listed
         .interface("native")
         .define_as::<ReportOutcome>("report-outcome")
         .function(operation!(registry::create_session))
-        .function(Operation::new(
-            restore_session_signature,
-            "<Component as registry::SessionSource>::restore_session",
-        ));
+        .function(restore_session);
 
     let registered_package = "example:session@0.1.0".parse()?;
     let registered = Schema::from_registry(registered_package)?;
