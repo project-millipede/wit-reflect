@@ -13,10 +13,10 @@
 //! bindings file maps its WIT type to the owner type itself.
 
 use std::collections::HashMap;
-use std::fmt;
 
 use heck::{ToSnakeCase, ToUpperCamelCase};
 
+use crate::error::error_list;
 use crate::function::MethodKind;
 use crate::resolve::{
     Body, Definition, FunctionKind, Interface, ResolvedFunction, ResolvedPackage, ResolvedParam,
@@ -118,53 +118,13 @@ impl GenerationErrors {
             errors: vec![unknown_world],
         }
     }
-
-    /// Succeeds when nothing was reported; otherwise returns all reports.
-    fn check(errors: Vec<GenerationError>) -> Result<(), Self> {
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(Self { errors })
-        }
-    }
-
-    /// Returns an iterator over the individual problems, in the order they were
-    /// found.
-    pub fn iter(&self) -> std::slice::Iter<'_, GenerationError> {
-        self.errors.iter()
-    }
 }
 
-impl IntoIterator for GenerationErrors {
-    type Item = GenerationError;
-    type IntoIter = std::vec::IntoIter<GenerationError>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.errors.into_iter()
-    }
-}
-
-impl<'errors> IntoIterator for &'errors GenerationErrors {
-    type Item = &'errors GenerationError;
-    type IntoIter = std::slice::Iter<'errors, GenerationError>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// One line per problem, so a generator's output lists them all.
-impl fmt::Display for GenerationErrors {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "the component's Rust files cannot be generated:")?;
-        for error in &self.errors {
-            write!(formatter, "\n- {error}")?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for GenerationErrors {}
+error_list!(
+    GenerationErrors,
+    GenerationError,
+    "the component's Rust files cannot be generated:"
+);
 
 impl ResolvedPackage {
     /// Renders the Rust source that implements the interfaces `world` exports.

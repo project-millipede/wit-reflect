@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use toml::{Table, Value};
 
+use crate::error::Bullets;
 use crate::package_name::PackageName;
 
 /// Why the contract settings of a manifest cannot be used.
@@ -50,7 +51,7 @@ pub enum SettingsError {
     #[error(
         "the contract settings in {} are invalid:{}",
         .manifest.display(),
-        listed(.problems)
+        Bullets(.problems)
     )]
     Invalid {
         /// The manifest's path.
@@ -58,16 +59,6 @@ pub enum SettingsError {
         /// Every problem found, one sentence each.
         problems: Vec<String>,
     },
-}
-
-/// Returns the problems one per line, so a generator's output lists them all.
-fn listed(problems: &[String]) -> String {
-    let mut listing = String::new();
-    for problem in problems {
-        listing.push_str("\n- ");
-        listing.push_str(problem);
-    }
-    listing
 }
 
 /// The `[package.metadata.wit-reflect]` table of one manifest.

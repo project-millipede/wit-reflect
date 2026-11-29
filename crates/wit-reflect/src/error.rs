@@ -207,56 +207,79 @@ pub enum SchemaError {
     },
 }
 
+/// Implements what every list of reported problems offers, for `$list` with
+/// the field `errors: Vec<$error>`: construction from the collected reports,
+/// iteration, and a `Display` that writes `$heading` and one line per problem.
+macro_rules! error_list {
+    ($list:ident, $error:ty, $heading:literal) => {
+        impl $list {
+            /// Succeeds when nothing was reported; otherwise returns all reports.
+            pub(crate) fn check(errors: Vec<$error>) -> Result<(), Self> {
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Self { errors })
+                }
+            }
+
+            /// Returns an iterator over the individual problems, in the order
+            /// they were found.
+            pub fn iter(&self) -> std::slice::Iter<'_, $error> {
+                self.errors.iter()
+            }
+        }
+
+        impl IntoIterator for $list {
+            type Item = $error;
+            type IntoIter = std::vec::IntoIter<$error>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.errors.into_iter()
+            }
+        }
+
+        impl<'errors> IntoIterator for &'errors $list {
+            type Item = &'errors $error;
+            type IntoIter = std::slice::Iter<'errors, $error>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.iter()
+            }
+        }
+
+        /// One line per problem, so a generator's output lists them all.
+        impl std::fmt::Display for $list {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let problems = $crate::error::Bullets(&self.errors);
+                write!(formatter, "{}{problems}", $heading)
+            }
+        }
+
+        impl std::error::Error for $list {}
+    };
+}
+
+pub(crate) use error_list;
+
+/// Displays each item on a line of its own, as `\n- item`.
+///
+/// The error lists and the invalid-settings error use it, so a generator's
+/// output lists every problem the same way.
+pub(crate) struct Bullets<'items, T>(pub(crate) &'items [T]);
+
+impl<T: fmt::Display> fmt::Display for Bullets<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for item in self.0 {
+            write!(formatter, "\n- {item}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Every problem found while resolving a schema. Never empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaErrors {
     errors: Vec<SchemaError>,
 }
 
-impl SchemaErrors {
-    /// Succeeds when nothing was reported; otherwise returns all reports.
-    pub(crate) fn check(errors: Vec<SchemaError>) -> Result<(), Self> {
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(Self { errors })
-        }
-    }
-
-    /// Returns an iterator over the individual problems, in the order they were
-    /// found.
-    pub fn iter(&self) -> std::slice::Iter<'_, SchemaError> {
-        self.errors.iter()
-    }
-}
-
-impl IntoIterator for SchemaErrors {
-    type Item = SchemaError;
-    type IntoIter = std::vec::IntoIter<SchemaError>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.errors.into_iter()
-    }
-}
-
-impl<'errors> IntoIterator for &'errors SchemaErrors {
-    type Item = &'errors SchemaError;
-    type IntoIter = std::slice::Iter<'errors, SchemaError>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// One line per problem, so a generator's output lists them all.
-impl fmt::Display for SchemaErrors {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "the WIT schema is invalid:")?;
-        for error in &self.errors {
-            write!(formatter, "\n- {error}")?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for SchemaErrors {}
+error_list!(SchemaErrors, SchemaError, "the WIT schema is invalid:");
