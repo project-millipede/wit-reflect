@@ -314,7 +314,7 @@ pub(crate) fn set_once<T: Parse>(
 /// The single space that conventionally follows `///` is removed. Returns
 /// `None` when the item has no documentation text.
 pub(crate) fn docs(attributes: &[Attribute]) -> Option<String> {
-    let mut lines = Vec::new();
+    let mut documentation = String::new();
     for attribute in attributes {
         let Meta::NameValue(name_value) = &attribute.meta else {
             continue;
@@ -332,14 +332,15 @@ pub(crate) fn docs(attributes: &[Attribute]) -> Option<String> {
         let comment = text.value();
         for comment_line in comment.lines() {
             let line = comment_line.strip_prefix(' ').unwrap_or(comment_line);
-            lines.push(line.trim_end().to_owned());
+            let trimmed_line = line.trim_end();
+            documentation.push_str(trimmed_line);
+            documentation.push('\n');
         }
         if comment.is_empty() {
-            lines.push(String::new());
+            documentation.push('\n');
         }
     }
 
-    let documentation = lines.join("\n");
     let trimmed_documentation = documentation.trim_matches('\n');
     if trimmed_documentation.is_empty() {
         None

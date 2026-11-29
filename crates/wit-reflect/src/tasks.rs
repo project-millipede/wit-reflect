@@ -62,12 +62,13 @@ use std::process::ExitCode;
 use crate::error::SchemaErrors;
 use crate::forwarding::ForwardingErrors;
 use crate::function::Function;
+use crate::package_name::PackageName;
 use crate::registry::NothingRegistered;
 use crate::schema::Schema;
 use crate::types::Type;
 
 pub use settings::SettingsError;
-use settings::{FunctionSetting, Settings};
+use settings::{Export, FunctionSetting, Settings};
 
 /// Why the contract files could not be generated or are not current.
 #[derive(Debug, thiserror::Error)]
@@ -223,40 +224,54 @@ impl GeneratedFile {
 /// The WIT package, the bindings file and the forwarding file, in that order.
 fn generated_files(manifest: &Path) -> Result<Vec<GeneratedFile>, TaskError> {
     let settings = Settings::read(manifest)?;
-    let schema = declared_schema(&settings, manifest)?;
-    let package = schema.resolve()?;
-    let bindings = package.bindings(&settings.world)?;
-    let forwarding = package.forwarding(&settings.world)?;
+    // The settings are taken apart, so each part is moved to where it is used.
+    let Settings {
+        package,
+        world,
+        imports,
+        exports,
+        functions,
+        wit,
+        bindings,
+        forwarding,
+    } = settings;
+    let mut schema = registered_schema(package, functions, manifest)?;
+    declare_world(&mut schema, &world, &imports, &exports);
+
+    let resolved = schema.resolve()?;
+    let wit_text = resolved.to_string();
+    let bindings_text = resolved.bindings(&world)?;
+    let forwarding_text = resolved.forwarding(&world)?;
     Ok(vec![
         GeneratedFile {
-            path: settings.wit,
-            contents: package.to_string(),
+            path: wit,
+            contents: wit_text,
         },
         GeneratedFile {
-            path: settings.bindings,
-            contents: bindings,
+            path: bindings,
+            contents: bindings_text,
         },
         GeneratedFile {
-            path: settings.forwarding,
-            contents: forwarding,
+            path: forwarding,
+            contents: forwarding_text,
         },
     ])
 }
 
-/// The registered declarations, completed with the settings.
-fn declared_schema(settings: &Settings, manifest: &Path) -> Result<Schema, TaskError> {
-    let mut schema = Schema::from_registry(settings.package.clone())?;
+/// The registered declarations, completed with the functions the settings
+/// state.
+fn registered_schema(
+    package: PackageName,
+    functions: Vec<FunctionSetting>,
+    manifest: &Path,
+) -> Result<Schema, TaskError> {
+    let mut schema = Schema::from_registry(package)?;
 
     let mut problems = Vec::new();
-    for function in &settings.functions {
-        match function_signature(function, &schema) {
-            Ok(signature) => {
-                // The model holds paths as `&'static str`, because every other
-                // one is a literal of the declaring crate. Settings are read
-                // once by a generator program, so these strings are leaked.
-                let rust_path: &'static str = String::leak(function.path.clone());
-                schema.declare_function(&function.interface, signature, rust_path);
-            }
+    for function in functions {
+        let result_type = result_type(&function, &schema);
+        match result_type {
+            Ok(result_type) => declare_stated_function(&mut schema, function, result_type),
             Err(problem) => problems.push(problem),
         }
     }
@@ -266,51 +281,65 @@ fn declared_schema(settings: &Settings, manifest: &Path) -> Result<Schema, TaskE
             problems,
         }));
     }
+    Ok(schema)
+}
 
-    let mut world = schema.world(&settings.world);
-    for import in &settings.imports {
+/// The type a `function` entry `returns`, or what is wrong with the entry.
+fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, String> {
+    let Some(type_name) = &function.returns else {
+        // The unit type: the function returns nothing.
+        return Ok(Type::Tuple(Vec::new()));
+    };
+    let named_types = schema.types_named(type_name);
+    let type_count = named_types.len();
+    let mut remaining_types = named_types.into_iter();
+    let first_type = remaining_types.next();
+    match (first_type, type_count) {
+        (Some(only_type), 1) => Ok(only_type),
+        (None, _) => Err(format!(
+            "function `{}` returns `{type_name}`, but no registered type has that name",
+            function.name
+        )),
+        (Some(_), _) => Err(format!(
+            "function `{}` returns `{type_name}`, which names more than one registered type",
+            function.name
+        )),
+    }
+}
+
+/// Export the function a `function` entry states, with the result `result_type`.
+///
+/// The model holds names and paths as `&'static str`, because every other one
+/// is a literal of the declaring crate. Settings are read once by a generator
+/// program, so the entry's strings are leaked, without a copy.
+fn declare_stated_function(schema: &mut Schema, function: FunctionSetting, result_type: Type) {
+    let FunctionSetting {
+        interface,
+        name,
+        path,
+        docs,
+        ..
+    } = function;
+    let name: &'static str = String::leak(name);
+    let mut signature = Function::new(name, Vec::new(), result_type);
+    if let Some(docs) = docs {
+        let docs: &'static str = String::leak(docs);
+        signature = signature.with_docs(docs);
+    }
+    let rust_path: &'static str = String::leak(path);
+    schema.declare_function(&interface, signature, rust_path);
+}
+
+/// Add the world the settings describe, with its imports and exports.
+fn declare_world(schema: &mut Schema, world_name: &str, imports: &[String], exports: &[Export]) {
+    let mut world = schema.world(world_name);
+    for import in imports {
         world.import(import);
     }
-    for export in &settings.exports {
+    for export in exports {
         match &export.name {
             Some(name) => world.export_as(name, &export.interface),
             None => world.export(&export.interface),
         };
     }
-    Ok(schema)
-}
-
-/// The signature a `function` entry states, or what is wrong with the entry.
-fn function_signature(function: &FunctionSetting, schema: &Schema) -> Result<Function, String> {
-    let result = match &function.returns {
-        // The unit type: the function returns nothing.
-        None => Type::Tuple(Vec::new()),
-        Some(type_name) => {
-            let named_types = schema.types_named(type_name);
-            match named_types.as_slice() {
-                [only_type] => only_type.clone(),
-                [] => {
-                    return Err(format!(
-                        "function `{}` returns `{type_name}`, but no registered type has that name",
-                        function.name
-                    ));
-                }
-                [_, _, ..] => {
-                    return Err(format!(
-                        "function `{}` returns `{type_name}`, which names more than one \
-                         registered type",
-                        function.name
-                    ));
-                }
-            }
-        }
-    };
-
-    // Leaked for the reason given in `declared_schema`.
-    let name: &'static str = String::leak(function.name.clone());
-    let signature = Function::new(name, Vec::new(), result);
-    Ok(match &function.docs {
-        Some(docs) => signature.with_docs(String::leak(docs.clone())),
-        None => signature,
-    })
 }

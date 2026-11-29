@@ -45,6 +45,8 @@ pub(crate) struct Interface {
 pub(crate) struct Use {
     /// The owning interface as WIT source text.
     pub(crate) source: String,
+    /// Position of the owning interface when it belongs to this package.
+    pub(crate) interface: Option<usize>,
     pub(crate) names: Vec<String>,
 }
 
@@ -1179,12 +1181,12 @@ impl InterfaceScope<'_, '_> {
                 cases_field,
                 cases,
             } => {
-                let cases_name = self.define_cases(key, name, cases_field, cases);
+                let cases_type = self.define_cases(key, name, cases_field, cases);
                 let mut resolved_fields = resolve_fields(fields, self.names);
                 resolved_fields.push(ResolvedField {
                     name: cases_field,
                     docs: None,
-                    ty: Escaped(&cases_name).to_string(),
+                    ty: cases_type,
                 });
                 Body::Record(resolved_fields)
             }
@@ -1233,7 +1235,8 @@ impl InterfaceScope<'_, '_> {
         resolved_cases
     }
 
-    /// Define the cases of a record-of-cases and return their definition's name.
+    /// Define the cases of a record-of-cases and return their type as WIT
+    /// source text.
     ///
     /// The name is derived from the resolved record name, so instantiations of
     /// a generic enum keep distinct case definitions. Cases without data are
@@ -1261,14 +1264,15 @@ impl InterfaceScope<'_, '_> {
         } else {
             Body::Enum(resolved_cases)
         };
+        let cases_type = Escaped(&cases_name).to_string();
         self.definitions.push(Definition {
             key: None,
-            name: cases_name.clone(),
+            name: cases_name,
             docs: None,
             owner_path: None,
             body,
         });
-        cases_name
+        cases_type
     }
 
     /// The payload of `case` as WIT source text.
@@ -1340,13 +1344,26 @@ impl InterfaceScope<'_, '_> {
             imported_names.entry(*location).or_default().insert(name);
         }
 
-        imported_names
-            .into_iter()
-            .map(|(location, sorted_names)| Use {
-                source: source_of(location),
-                names: sorted_names.into_iter().map(str::to_owned).collect(),
-            })
-            .collect()
+        let mut uses = Vec::with_capacity(imported_names.len());
+        for (location, sorted_names) in imported_names {
+            let source = source_of(location);
+            let interface = match location {
+                Location::Local(owner_position) => Some(owner_position),
+                Location::External(_) => None,
+            };
+            let mut names = Vec::with_capacity(sorted_names.len());
+            for name in sorted_names {
+                let owned_name = name.to_owned();
+                names.push(owned_name);
+            }
+            let import = Use {
+                source,
+                interface,
+                names,
+            };
+            uses.push(import);
+        }
+        uses
     }
 }
 

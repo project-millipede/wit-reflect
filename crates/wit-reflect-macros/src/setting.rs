@@ -31,17 +31,22 @@ pub(crate) fn crate_map() -> Result<Option<Path>, String> {
     // is read once.
     static SETTING: OnceLock<Result<Option<String>, String>> = OnceLock::new();
 
-    let setting = SETTING.get_or_init(read_setting).clone()?;
-    let Some(written_path) = setting else {
-        return Ok(None);
+    // The cached setting is borrowed. Only an error message is copied, because
+    // the caller owns the error it gets.
+    let setting = SETTING.get_or_init(read_setting);
+    let written_path = match setting {
+        Ok(Some(written_path)) => written_path,
+        Ok(None) => return Ok(None),
+        Err(message) => return Err(message.clone()),
     };
-    let map = syn::parse_str::<Path>(&written_path).map_err(|error| {
-        format!(
+    let parsed_path = syn::parse_str::<Path>(written_path);
+    match parsed_path {
+        Ok(map) => Ok(Some(map)),
+        Err(error) => Err(format!(
             "`representations = \"{written_path}\"` in `Cargo.toml` is not a path to the \
              crate's map: {error}"
-        )
-    })?;
-    Ok(Some(map))
+        )),
+    }
 }
 
 #[cfg(not(feature = "representations"))]

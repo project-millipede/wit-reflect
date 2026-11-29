@@ -14,7 +14,6 @@
 use std::collections::BTreeSet;
 
 use crate::forwarding::ForwardingErrors;
-use crate::identifier::Escaped;
 use crate::resolve::{ResolvedPackage, World};
 
 const INDENT: &str = "    ";
@@ -138,13 +137,10 @@ impl ResolvedPackage {
                 continue;
             }
             for used in &self.interfaces[position].uses {
-                // A `use` of this package names the interface alone; an
-                // external one is a path and matches no interface here.
-                let used_position = self
-                    .interfaces
-                    .iter()
-                    .position(|interface| Escaped(&interface.name).to_string() == used.source);
-                pending.extend(used_position);
+                // An interface of another package has no position here.
+                if let Some(used_position) = used.interface {
+                    pending.push(used_position);
+                }
             }
         }
         reached

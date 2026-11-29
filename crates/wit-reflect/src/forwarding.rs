@@ -323,7 +323,7 @@ struct Renderer<'package> {
     text: String,
 }
 
-impl Renderer<'_> {
+impl<'package> Renderer<'package> {
     fn line(&mut self, depth: usize, text: &str) {
         for _ in 0..depth {
             self.text.push_str(INDENT);
@@ -529,7 +529,7 @@ impl Renderer<'_> {
                 Some(rust_type) => format!("{RESOURCE_CELL}<{rust_type}>"),
                 None => {
                     let resource = self.type_name(*key);
-                    self.report_unknown_resource(&resource);
+                    self.report_unknown_resource(resource);
                     String::new()
                 }
             };
@@ -544,11 +544,12 @@ impl Renderer<'_> {
         }
     }
 
-    fn type_name(&self, key: TypeKey) -> String {
-        match self.type_names.get(&key) {
-            Some(name) => name.clone(),
+    fn type_name(&self, key: TypeKey) -> &'package str {
+        let resolved_name = self.type_names.get(&key);
+        match resolved_name {
+            Some(name) => name,
             // Not owned by any interface of this package.
-            None => key.rust_name().to_owned(),
+            None => key.rust_name(),
         }
     }
 
@@ -615,7 +616,7 @@ impl Renderer<'_> {
     /// inside `module`.
     fn module_type(&self, key: TypeKey, module: &str) -> String {
         let wit_name = self.type_name(key);
-        let rust_name = rust_type_name(&wit_name);
+        let rust_name = rust_type_name(wit_name);
         format!("{module}::{rust_name}")
     }
 }

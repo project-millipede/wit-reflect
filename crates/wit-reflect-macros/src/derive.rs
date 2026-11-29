@@ -53,7 +53,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let ident = &input.ident;
     let lower = quote! { #runtime::lower };
     let crossing = Crossing::of(input, &container, &shape);
-    let details = crossing.reflected_details(&docs, ident, &container, &runtime);
+    let details = crossing.reflected_details(docs, ident, &container, &runtime);
     let reflection = shape.reflection(&name, &details, &container, &runtime);
     let CrossingCode {
         passage,
@@ -216,13 +216,13 @@ impl<'input> Crossing<'input> {
     /// generated code asks the type's own passage.
     fn reflected_details(
         &self,
-        docs: &TokenStream,
+        docs: TokenStream,
         ident: &Ident,
         container: &ContainerAttributes,
         runtime: &Path,
     ) -> TokenStream {
         match self {
-            Self::Converted => docs.clone(),
+            Self::Converted => docs,
             Self::Plain(_) => {
                 let lower = quote! { #runtime::lower };
                 let owner_path = owner_path(ident, container);
@@ -657,8 +657,12 @@ impl<'input> Shape<'input> {
 
         match self {
             Self::Record(fields) => {
-                let mut part_types = computed.types.clone();
-                let mut part_values = computed.values.clone();
+                // The computed parts are taken apart and moved, not copied.
+                let ComputedParts {
+                    computations,
+                    types: mut part_types,
+                    values: mut part_values,
+                } = computed;
                 for field in exported_fields(fields) {
                     let field_parts_type = field.parts_type(runtime);
                     part_types.push(field_parts_type);
@@ -666,7 +670,6 @@ impl<'input> Shape<'input> {
                     part_values.push(field_value);
                 }
 
-                let computations = &computed.computations;
                 let field_computations = fields.iter().filter_map(|field| field.computation(whole));
                 let patterns = fields.iter().map(FieldPlan::named_pattern);
                 let part_list_type = nested_list(&part_types);
@@ -698,7 +701,7 @@ impl<'input> Shape<'input> {
                     },
                 }
             }
-            Self::Enum(cases) => enum_lowering(cases, &computed, container, runtime, whole),
+            Self::Enum(cases) => enum_lowering(cases, computed, container, runtime, whole),
         }
     }
 }
@@ -781,7 +784,7 @@ fn variant_case_definitions(cases: &[CasePlan<'_>], runtime: &Path) -> Vec<Token
 /// case, preceded by the computed fields when the enum has any.
 fn enum_lowering(
     cases: &[CasePlan<'_>],
-    computed: &ComputedParts,
+    computed: ComputedParts,
     container: &ContainerAttributes,
     runtime: &Path,
     whole: &TokenStream,
@@ -817,13 +820,15 @@ fn enum_lowering(
     }
 
     // 3. With computed fields: a record of those fields followed by the cases.
-    let mut part_types = computed.types.clone();
+    let ComputedParts {
+        computations,
+        types: mut part_types,
+        values: mut part_values,
+    } = computed;
     let cases_type = quote! { #lower::Cases<#choice_type> };
     part_types.push(cases_type);
-    let mut part_values = computed.values.clone();
     let cases_value = quote! { __wit_cases };
     part_values.push(cases_value);
-    let computations = &computed.computations;
     let part_list_type = nested_list(&part_types);
     let part_list = nested_list(&part_values);
     Lowering {
