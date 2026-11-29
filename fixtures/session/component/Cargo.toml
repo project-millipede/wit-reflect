@@ -3,7 +3,9 @@ name = "session-component"
 description = "Fixture: a component made of generated bindings and generated forwarding."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# wit-bindgen 0.63 builds on wit-component and wasm-encoder 0.262, which need
+# Rust 1.88. The two libraries keep the workspace's 1.85.
+rust-version = "1.88"
 publish.workspace = true
 
 # What no Rust item states about the contract. The types and operations
