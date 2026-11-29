@@ -7,10 +7,11 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use toml::{Table, Value};
 
+use crate::error::Bullets;
 use crate::package_name::PackageName;
 
 /// Why the contract settings of a manifest cannot be used.
@@ -18,7 +19,10 @@ use crate::package_name::PackageName;
 #[non_exhaustive]
 pub enum SettingsError {
     /// The manifest cannot be read.
-    #[error("cannot read {}: {source}", .manifest.display())]
+    ///
+    /// The message names the manifest; the filesystem's failure is the
+    /// error's [`source`](std::error::Error::source).
+    #[error("cannot read {}", .manifest.display())]
     Read {
         /// The manifest's path.
         manifest: PathBuf,
@@ -27,12 +31,13 @@ pub enum SettingsError {
     },
 
     /// The manifest is not valid TOML.
-    #[error("{} is not valid TOML: {source}", .manifest.display())]
+    #[error("{} is not valid TOML: {message}", .manifest.display())]
     Syntax {
         /// The manifest's path.
         manifest: PathBuf,
-        /// The parser's report.
-        source: toml::de::Error,
+        /// The parser's report, as text. The parser's error type stays out of
+        /// this crate's public API.
+        message: String,
     },
 
     /// The manifest has no `[package.metadata.wit-reflect]` table.
@@ -46,7 +51,7 @@ pub enum SettingsError {
     #[error(
         "the contract settings in {} are invalid:{}",
         .manifest.display(),
-        listed(.problems)
+        Bullets(.problems)
     )]
     Invalid {
         /// The manifest's path.
@@ -54,16 +59,6 @@ pub enum SettingsError {
         /// Every problem found, one sentence each.
         problems: Vec<String>,
     },
-}
-
-/// Returns the problems one per line, so a generator's output lists them all.
-fn listed(problems: &[String]) -> String {
-    let mut listing = String::new();
-    for problem in problems {
-        listing.push_str("\n- ");
-        listing.push_str(problem);
-    }
-    listing
 }
 
 /// The `[package.metadata.wit-reflect]` table of one manifest.
@@ -121,10 +116,11 @@ impl Settings {
         let parse_result = manifest_text.parse::<Table>();
         let manifest_table = match parse_result {
             Ok(manifest_table) => manifest_table,
-            Err(source) => {
+            Err(error) => {
+                let message = error.to_string();
                 return Err(SettingsError::Syntax {
                     manifest: manifest.to_owned(),
-                    source,
+                    message,
                 });
             }
         };
@@ -152,9 +148,10 @@ impl Settings {
     /// # Steps
     ///
     /// 1. Read the top-level keys. A wrong or missing key is a problem, and an
-    ///    unknown key is one too.
+    ///    unknown key is one too. So is an output path that leaves `directory`.
     /// 2. Parse the `exports` and `function` entries.
-    /// 3. Return the settings, or every problem found.
+    /// 3. Give each output file its default and report two that are one file.
+    /// 4. Return the settings, or every problem found.
     fn parse(table: Table, directory: &Path) -> Result<Self, Vec<String>> {
         let mut problems = Vec::new();
         // 1. The top-level keys.
@@ -182,6 +179,19 @@ impl Settings {
         let wit = entries.string("wit");
         let bindings = entries.string("bindings");
         let forwarding = entries.string("forwarding");
+        let given_paths = [
+            ("wit", &wit),
+            ("bindings", &bindings),
+            ("forwarding", &forwarding),
+        ];
+        for (key, given_path) in given_paths {
+            if let Some(path) = given_path {
+                let problem = output_path_problem(key, path);
+                if let Some(problem) = problem {
+                    entries.report(problem);
+                }
+            }
+        }
         // Read by the derive, not by the tasks: the crate's representation map.
         entries.string("representations");
         entries.finish();
@@ -190,15 +200,31 @@ impl Settings {
         let exports = parse_exports(export_values, &mut problems);
         let functions = parse_functions(function_values, &mut problems);
 
-        // 3. The settings, or every problem.
-        match (package, world) {
-            (Some(package), Some(world)) if problems.is_empty() => {
-                let wit = match wit {
-                    Some(wit) => wit,
-                    None => format!("wit/{world}.wit"),
-                };
-                let bindings = bindings.as_deref().unwrap_or("src/bindings.rs");
-                let forwarding = forwarding.as_deref().unwrap_or("src/forwarding.rs");
+        // 3. The output files, each with its default. The WIT file's default
+        //    needs the world's name.
+        let wit = match (wit, &world) {
+            (Some(wit), _) => Some(wit),
+            (None, Some(world)) => Some(format!("wit/{world}.wit")),
+            (None, None) => None,
+        };
+        let bindings = match bindings {
+            Some(bindings) => bindings,
+            None => "src/bindings.rs".to_owned(),
+        };
+        let forwarding = match forwarding {
+            Some(forwarding) => forwarding,
+            None => "src/forwarding.rs".to_owned(),
+        };
+        let outputs = [
+            ("wit", wit.as_deref()),
+            ("bindings", Some(bindings.as_str())),
+            ("forwarding", Some(forwarding.as_str())),
+        ];
+        report_shared_outputs(&outputs, &mut problems);
+
+        // 4. The settings, or every problem.
+        match (package, world, wit) {
+            (Some(package), Some(world), Some(wit)) if problems.is_empty() => {
                 let wit_path = directory.join(wit);
                 let bindings_path = directory.join(bindings);
                 let forwarding_path = directory.join(forwarding);
@@ -214,6 +240,57 @@ impl Settings {
                 })
             }
             _ => Err(problems),
+        }
+    }
+}
+
+/// Returns what is wrong with the output path that `key` gives, if anything.
+///
+/// Generated files belong to the component crate, so a path stays below the
+/// manifest's directory: it is relative, names a file and has no `..`.
+fn output_path_problem(key: &str, path: &str) -> Option<String> {
+    let mut names_a_file = false;
+    let mut stays_below = true;
+    let components = Path::new(path).components();
+    for component in components {
+        names_a_file = true;
+        let is_plain = matches!(component, Component::Normal(_) | Component::CurDir);
+        if !is_plain {
+            stays_below = false;
+        }
+    }
+    if names_a_file && stays_below {
+        return None;
+    }
+    let problem = format!(
+        "`{key}` must be the path of a file below the manifest's directory, but it is `{path}`"
+    );
+    Some(problem)
+}
+
+/// Reports each pair of output settings that names one file.
+///
+/// Every generated file would be written to it in turn. `generate` would
+/// report success each time and a check would never pass.
+fn report_shared_outputs(outputs: &[(&str, Option<&str>)], problems: &mut Vec<String>) {
+    let numbered_outputs = outputs.iter().enumerate();
+    for (position, (first_key, first_path)) in numbered_outputs {
+        let later_outputs = &outputs[position + 1..];
+        for (second_key, second_path) in later_outputs {
+            let Some(first_path) = first_path else {
+                continue;
+            };
+            let Some(second_path) = second_path else {
+                continue;
+            };
+            // Paths compare by their components, so `src/./a.rs` is `src/a.rs`.
+            let first_file = Path::new(first_path);
+            let second_file = Path::new(second_path);
+            if first_file == second_file {
+                let problem =
+                    format!("`{first_key}` and `{second_key}` name the same file, `{first_path}`");
+                problems.push(problem);
+            }
         }
     }
 }
@@ -400,5 +477,45 @@ impl<'problems> Entries<'problems> {
             let problem = format!("`{key}` in {} is not a known key", self.subject);
             self.problems.push(problem);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use toml::Table;
+
+    use super::Settings;
+
+    /// A generated file belongs to the component crate, and each of the three
+    /// is a file of its own. A path that leaves the crate would be written
+    /// wherever it points, and two settings for one file would overwrite each
+    /// other without a message.
+    #[test]
+    fn output_paths_that_leave_the_crate_or_share_a_file_are_reported()
+    -> Result<(), toml::de::Error> {
+        let settings_text = r#"
+            package = "example:paths@0.1.0"
+            world = "paths"
+            wit = "../shared/paths.wit"
+            bindings = "src/generated.rs"
+            forwarding = "src/./generated.rs"
+        "#;
+        let settings_table: Table = settings_text.parse()?;
+        let directory = Path::new("component");
+
+        let parse_result = Settings::parse(settings_table, directory);
+
+        let problems = parse_result.expect_err("the output paths are not usable");
+        assert_eq!(
+            problems,
+            [
+                "`wit` must be the path of a file below the manifest's directory, but it is \
+                 `../shared/paths.wit`",
+                "`bindings` and `forwarding` name the same file, `src/generated.rs`",
+            ]
+        );
+        Ok(())
     }
 }

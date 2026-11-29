@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use crate::function::MethodKind;
 use crate::identifier::Escaped;
 use crate::resolve::{
     Body, Definition, FunctionKind, Interface, ResolvedCase, ResolvedFunction, ResolvedPackage,
@@ -129,12 +130,16 @@ fn write_function(
 
     let name = Escaped(function.name);
     match function.kind {
-        FunctionKind::Free | FunctionKind::Method { .. } => {
+        FunctionKind::Free | FunctionKind::Resource(MethodKind::Borrowing { .. }) => {
             write!(formatter, "{indent}{name}: func(")?;
         }
-        FunctionKind::Static => write!(formatter, "{indent}{name}: static func(")?,
+        FunctionKind::Resource(MethodKind::Static) => {
+            write!(formatter, "{indent}{name}: static func(")?;
+        }
         // A constructor has no name and always returns its resource.
-        FunctionKind::Constructor => write!(formatter, "{indent}constructor(")?,
+        FunctionKind::Resource(MethodKind::Constructor) => {
+            write!(formatter, "{indent}constructor(")?;
+        }
     }
     for (position, param) in function.params.iter().enumerate() {
         if position > 0 {
@@ -144,7 +149,7 @@ fn write_function(
     }
     formatter.write_str(")")?;
 
-    if function.kind != FunctionKind::Constructor {
+    if function.kind != FunctionKind::Resource(MethodKind::Constructor) {
         if let Some(result) = &function.result {
             write!(formatter, " -> {result}")?;
         }

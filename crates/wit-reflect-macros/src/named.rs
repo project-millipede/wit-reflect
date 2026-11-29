@@ -8,7 +8,7 @@ use quote::quote;
 use syn::parse::Parser;
 use syn::{ItemType, LitStr, Path};
 
-use crate::attributes::{parse_once, parse_value};
+use crate::attributes::parse_once;
 use crate::names::{kebab_name, registration, runtime_path};
 
 /// `#[named(...)]` arguments.
@@ -28,7 +28,7 @@ impl NamedOptions {
                 options.name = Some(name);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = parse_value(&meta)?;
+                let crate_path = parse_once(options.crate_path.is_some(), &meta)?;
                 options.crate_path = Some(crate_path);
                 Ok(())
             } else {
@@ -61,8 +61,10 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     let runtime = runtime_path(options.crate_path.as_ref());
     let ident = &alias.ident;
     let name = kebab_name(ident, options.name.as_ref());
+    let item_name = ident.to_string();
     let registration = registration(
         &runtime,
+        &item_name,
         &quote! { schema.name_instantiation::<#ident>(#name); },
     );
     Ok(quote! {

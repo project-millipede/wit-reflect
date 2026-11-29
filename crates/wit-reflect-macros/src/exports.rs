@@ -21,7 +21,7 @@ use syn::{
     TraitItem, Type, parse_quote,
 };
 
-use crate::attributes::{Errors, parse_value};
+use crate::attributes::{Errors, parse_once};
 use crate::export::reflected_function;
 use crate::names::{companion_ident, public_path, registration, runtime_path};
 
@@ -51,15 +51,15 @@ impl ExportsOptions {
                 options.listed.push(function);
                 Ok(())
             } else if meta.path.is_ident("interface") {
-                let interface = parse_value(&meta)?;
+                let interface = parse_once(options.interface.is_some(), &meta)?;
                 options.interface = Some(interface);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                let public_path = parse_value(&meta)?;
+                let public_path = parse_once(options.public_path.is_some(), &meta)?;
                 options.public_path = Some(public_path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = parse_value(&meta)?;
+                let crate_path = parse_once(options.crate_path.is_some(), &meta)?;
                 options.crate_path = Some(crate_path);
                 Ok(())
             } else {
@@ -67,7 +67,27 @@ impl ExportsOptions {
             }
         });
         parser.parse2(arguments)?;
+        options.reject_repeated_functions()?;
         Ok(options)
+    }
+
+    /// Reports a function that the attribute lists more than once, at its
+    /// second listing.
+    ///
+    /// Listing marks a function, so a second listing would otherwise be
+    /// reported as a function that is listed and marked, or, on a trait,
+    /// define its companion twice.
+    fn reject_repeated_functions(&self) -> syn::Result<()> {
+        let numbered_functions = self.listed.iter().enumerate();
+        for (position, function) in numbered_functions {
+            let earlier_functions = &self.listed[..position];
+            if earlier_functions.contains(function) {
+                let message = format!("`{function}` is listed more than once");
+                let error = syn::Error::new_spanned(function, message);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -180,7 +200,16 @@ fn expand_block(
         };
         declarations.push(declaration);
     }
-    let registration = registration(runtime, &quote! { #(#declarations)* });
+    // Two blocks of one resource export different functions, so the
+    // functions are part of what the registration is named by.
+    let mut function_names = Vec::with_capacity(marked_functions.len());
+    for function in &marked_functions {
+        let function_name = function.ident.to_string();
+        function_names.push(function_name);
+    }
+    let joined_names = function_names.join(",");
+    let item_name = format!("{resource}::{joined_names}");
+    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
     Ok(quote! {
         #block
 
@@ -270,7 +299,14 @@ fn expand_trait(
     errors.finish()?;
 
     // 3. The trait, its companions and the registration.
-    let registration = registration(runtime, &quote! { #(#declarations)* });
+    let mut function_names = Vec::with_capacity(options.listed.len());
+    for function in &options.listed {
+        let function_name = function.to_string();
+        function_names.push(function_name);
+    }
+    let joined_names = function_names.join(",");
+    let item_name = format!("{}::{joined_names}", declaration.ident);
+    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
     Ok(quote! {
         #declaration
 

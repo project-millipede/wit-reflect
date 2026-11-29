@@ -19,27 +19,23 @@ use syn::Path;
 /// Other targets of the package (binaries, examples, integration tests) are
 /// crates of their own, in which `crate::…` names something else.
 ///
+/// The manifest is read again for every derive; nothing is cached for the
+/// process. rust-analyzer expands the macros of every crate in a workspace in
+/// one long-lived process, so a cached answer would reach other crates and
+/// would miss an edited setting. Reading one small manifest costs far less
+/// than parsing the item.
+///
 /// # Errors
 ///
 /// Returns a message if the manifest cannot be read or the setting is not a
 /// path.
 #[cfg(feature = "representations")]
 pub(crate) fn crate_map() -> Result<Option<Path>, String> {
-    use std::sync::OnceLock;
-
-    // One compiler process expands every derive of one crate, so the manifest
-    // is read once.
-    static SETTING: OnceLock<Result<Option<String>, String>> = OnceLock::new();
-
-    // The cached setting is borrowed. Only an error message is copied, because
-    // the caller owns the error it gets.
-    let setting = SETTING.get_or_init(read_setting);
-    let written_path = match setting {
-        Ok(Some(written_path)) => written_path,
-        Ok(None) => return Ok(None),
-        Err(message) => return Err(message.clone()),
+    let setting = read_setting()?;
+    let Some(written_path) = setting else {
+        return Ok(None);
     };
-    let parsed_path = syn::parse_str::<Path>(written_path);
+    let parsed_path = syn::parse_str::<Path>(&written_path);
     match parsed_path {
         Ok(map) => Ok(Some(map)),
         Err(error) => Err(format!(
@@ -178,6 +174,11 @@ fn read_setting() -> Result<Option<String>, String> {
         Some(declared_name) => Some(declared_name),
         None => default_library_name(package),
     };
+    // A documentation test passes for the library here: Cargo builds it with
+    // the library's `CARGO_CRATE_NAME`, and a test that rustdoc compiles
+    // together with others carries no variable of its own. The path does not
+    // resolve there, so an item in a documentation test names its map with
+    // `#[wit(map = …)]`.
     let crate_name = env::var("CARGO_CRATE_NAME").ok();
     let is_library = !is_binary && crate_name == library_name;
     if is_library {

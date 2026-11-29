@@ -51,16 +51,28 @@
 //! The three generated files are meant to be committed. [`generate`] rewrites
 //! them. [`check`] changes nothing and fails when one of them differs, so a
 //! contract change is visible in review.
+//!
+//! The files are compared byte for byte, and their lines end with `\n` on
+//! every platform. A checkout that converts line endings, as Git for Windows
+//! does by default, makes every file differ. Keep them as generated with a
+//! `.gitattributes` entry:
+//!
+//! ```text
+//! wit/*.wit          text eol=lf
+//! src/bindings.rs    text eol=lf
+//! src/forwarding.rs  text eol=lf
+//! ```
 
 mod settings;
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::error::SchemaErrors;
-use crate::forwarding::ForwardingErrors;
+use crate::forwarding::GenerationErrors;
 use crate::function::Function;
 use crate::package_name::PackageName;
 use crate::registry::NothingRegistered;
@@ -88,13 +100,16 @@ pub enum TaskError {
 
     /// The component's Rust files cannot be generated from the contract.
     #[error(transparent)]
-    Forwarding(#[from] ForwardingErrors),
+    Generation(#[from] GenerationErrors),
 
     /// A generated file cannot be read or written.
-    #[error("cannot {action} {}: {source}", .path.display())]
+    ///
+    /// The message names the file; the filesystem's failure is the error's
+    /// [`source`](std::error::Error::source).
+    #[error("cannot {action} {}", .path.display())]
     File {
-        /// `read` or `write`.
-        action: &'static str,
+        /// What was being done to the file.
+        action: FileAction,
         /// The generated file.
         path: PathBuf,
         /// The failure reported by the filesystem.
@@ -110,6 +125,29 @@ pub enum TaskError {
         /// The files that differ or are missing.
         paths: Vec<PathBuf>,
     },
+}
+
+/// What was being done to a generated file when the filesystem failed.
+///
+/// Its `Display` form is the verb in [`TaskError::File`]'s message: `read` or
+/// `write`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FileAction {
+    /// Reading the committed file, to compare it with the generated text.
+    Read,
+    /// Writing the generated text, or creating the directory that holds it.
+    Write,
+}
+
+impl fmt::Display for FileAction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let verb = match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        };
+        formatter.write_str(verb)
+    }
 }
 
 /// Rewrites the contract files of the component crate whose manifest is at
@@ -131,13 +169,13 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
         if let Some(directory) = file.path.parent() {
             let created = fs::create_dir_all(directory);
             if let Err(source) = created {
-                let error = file.error("write", source);
+                let error = file.error(FileAction::Write, source);
                 return Err(error);
             }
         }
         let written = fs::write(&file.path, &file.contents);
         if let Err(source) = written {
-            let error = file.error("write", source);
+            let error = file.error(FileAction::Write, source);
             return Err(error);
         }
         written_paths.push(file.path);
@@ -169,13 +207,33 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     }
 }
 
+/// Returns the message of `error`, followed by the message of each error that
+/// caused it, separated by `: `.
+///
+/// An error states its own part and hands its cause to
+/// [`source`](std::error::Error::source), so the complete line is assembled
+/// where it is printed.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(": ");
+        let cause_message = error.to_string();
+        message.push_str(&cause_message);
+        cause = error.source();
+    }
+    message
+}
+
 /// Runs [`generate`], or [`check`] if the program was started with `--check`,
 /// and report the outcome on the standard streams.
 ///
 /// This is the whole body of a generator program's `main`.
 #[must_use]
 pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // `args_os`, because `args` panics on an argument that is not Unicode.
+    let program_and_arguments = std::env::args_os();
+    let arguments: Vec<_> = program_and_arguments.skip(1).collect();
     let outcome = match arguments.as_slice() {
         [] => {
             let generated = generate(manifest);
@@ -207,7 +265,7 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{}", with_causes(&error));
             ExitCode::FAILURE
         }
     }
@@ -232,17 +290,23 @@ struct GeneratedFile {
 impl GeneratedFile {
     /// Returns whether the file on disk already holds the generated contents. A
     /// missing file is not current.
+    ///
+    /// The file is compared as bytes. One that is not valid UTF-8 is therefore
+    /// not current, instead of unreadable, and [`generate`] replaces it.
     fn is_current(&self) -> Result<bool, TaskError> {
-        let read_result = fs::read_to_string(&self.path);
+        let read_result = fs::read(&self.path);
         match read_result {
-            Ok(committed_contents) => Ok(committed_contents == self.contents),
+            Ok(committed_contents) => Ok(committed_contents == self.contents.as_bytes()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(source) => Err(self.error("read", source)),
+            Err(source) => {
+                let error = self.error(FileAction::Read, source);
+                Err(error)
+            }
         }
     }
 
     /// Returns the error for a failed `action` on this file.
-    fn error(&self, action: &'static str, source: io::Error) -> TaskError {
+    fn error(&self, action: FileAction, source: io::Error) -> TaskError {
         TaskError::File {
             action,
             path: self.path.clone(),

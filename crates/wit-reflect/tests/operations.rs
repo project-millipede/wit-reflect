@@ -216,3 +216,98 @@ fn rendered_contract_is_accepted_with_its_dependencies() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[derive(WitResource)]
+struct Archive {
+    entry_count: u32,
+}
+
+#[derive(WitResource)]
+struct Reader {
+    entry_count: u32,
+}
+
+impl Archive {
+    #[export]
+    fn entry_count(&self) -> u32 {
+        self.entry_count
+    }
+}
+
+impl Reader {
+    #[export]
+    fn archive(&self) -> Archive {
+        Archive {
+            entry_count: self.entry_count,
+        }
+    }
+}
+
+#[export]
+fn open_archive() -> Archive {
+    Archive { entry_count: 0 }
+}
+
+#[export]
+fn open_reader() -> Reader {
+    Reader { entry_count: 0 }
+}
+
+/// Two resources that no interface declares, each returned by a function of
+/// its own interface. A function of `Reader` returns an `Archive`.
+fn archive_schema(records_archive_first: bool) -> Result<Schema, Box<dyn Error>> {
+    let package_name = "example:archives@0.1.0".parse()?;
+    let mut schema = Schema::new(package_name);
+    schema
+        .interface("archives")
+        .function(operation!(open_archive));
+    schema
+        .interface("readers")
+        .function(operation!(open_reader));
+    if records_archive_first {
+        schema.resource_method::<Archive>(operation!(Archive::entry_count));
+        schema.resource_method::<Reader>(operation!(Reader::archive));
+    } else {
+        schema.resource_method::<Reader>(operation!(Reader::archive));
+        schema.resource_method::<Archive>(operation!(Archive::entry_count));
+    }
+    Ok(schema)
+}
+
+const EXPECTED_ARCHIVES_WIT: &str = "\
+package example:archives@0.1.0;
+
+interface archives {
+  resource archive {
+    entry-count: func() -> u32;
+  }
+
+  open-archive: func() -> own<archive>;
+}
+
+interface readers {
+  use archives.{archive};
+
+  resource reader {
+    archive: func() -> own<archive>;
+  }
+
+  open-reader: func() -> own<reader>;
+}
+";
+
+/// Each resource belongs to the interface whose function returns it, whichever
+/// resource's functions are recorded first. Items that register themselves
+/// are recorded in source order, so moving an `impl` block must not change
+/// where a resource is placed.
+#[test]
+fn undeclared_resources_are_placed_in_any_recording_order() -> Result<(), Box<dyn Error>> {
+    for records_archive_first in [true, false] {
+        let schema = archive_schema(records_archive_first)?;
+
+        let package = schema.resolve()?;
+
+        assert_eq!(package.to_string(), EXPECTED_ARCHIVES_WIT);
+    }
+    Ok(())
+}

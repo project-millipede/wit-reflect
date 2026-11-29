@@ -32,8 +32,12 @@
 //!
 //! The order in which a linker collects registrations is not defined. They are
 //! applied in the order of [`Position`]: by package name, then by file, line
-//! and column. Generated files are therefore reproducible, and moving an item
-//! can move its definition.
+//! and column, then by the item's name. Generated files are therefore
+//! reproducible, and moving an item can move its definition.
+//!
+//! Items that one `macro_rules!` call produces share the file, line and
+//! column of that call. Among them the name decides, so they are applied in
+//! the order of their names and not in the order the macro writes them.
 //!
 //! # Wasm
 //!
@@ -56,18 +60,32 @@ pub struct Position {
     file: &'static str,
     line: u32,
     column: u32,
+    /// What the mark is written on. It orders marks that share a place.
+    item: &'static str,
 }
 
 impl Position {
-    /// Creates the position of a mark: its package, and `file!()`, `line!()`
-    /// and `column!()` where it is written.
+    /// Creates the position of a mark: its package, `file!()`, `line!()` and
+    /// `column!()` where it is written, and the name of the item it is
+    /// written on.
+    ///
+    /// The place alone does not tell marks apart when a `macro_rules!` call
+    /// produces several of them: they all report the place of that call.
+    /// `item` then decides the order, which would otherwise be the linker's.
     #[must_use]
-    pub const fn new(package: &'static str, file: &'static str, line: u32, column: u32) -> Self {
+    pub const fn new(
+        package: &'static str,
+        file: &'static str,
+        line: u32,
+        column: u32,
+        item: &'static str,
+    ) -> Self {
         Self {
             package,
             file,
             line,
             column,
+            item,
         }
     }
 }

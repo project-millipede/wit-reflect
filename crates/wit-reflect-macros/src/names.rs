@@ -97,8 +97,10 @@ pub(crate) fn path_text(path: &impl ToTokens) -> String {
 ///
 /// `declaration` is statements that add to a `&mut Schema` named `schema`.
 /// The position is the place of the mark, so registrations are applied in
-/// source order. Nothing is registered on Wasm targets.
-pub(crate) fn registration(runtime: &Path, declaration: &TokenStream) -> TokenStream {
+/// source order. `item` names what the mark is written on; it orders marks
+/// that share a place because one `macro_rules!` call produced them. Nothing
+/// is registered on Wasm targets.
+pub(crate) fn registration(runtime: &Path, item: &str, declaration: &TokenStream) -> TokenStream {
     quote! {
         #[cfg(not(target_family = "wasm"))]
         #runtime::registry::inventory::submit! {
@@ -108,6 +110,7 @@ pub(crate) fn registration(runtime: &Path, declaration: &TokenStream) -> TokenSt
                     ::core::file!(),
                     ::core::line!(),
                     ::core::column!(),
+                    #item,
                 ),
                 |schema: &mut #runtime::Schema| {
                     #declaration

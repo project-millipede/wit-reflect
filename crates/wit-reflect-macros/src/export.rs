@@ -13,7 +13,7 @@ use syn::{
     ReturnType, Safety, Signature, Type,
 };
 
-use crate::attributes::{Errors, parse_once, parse_value};
+use crate::attributes::{Errors, parse_once};
 use crate::names::{
     companion_ident, kebab_name, public_path, registration, runtime_path, with_docs,
 };
@@ -68,7 +68,7 @@ impl ExportOptions {
         } else if meta.path.is_ident("constructor") {
             self.associate(Association::Constructor, meta)
         } else if meta.path.is_ident("crate") {
-            let crate_path = parse_value(meta)?;
+            let crate_path = parse_once(self.crate_path.is_some(), meta)?;
             self.crate_path = Some(crate_path);
             Ok(())
         } else {
@@ -142,6 +142,7 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
             );
         }
     }
+    reject_unused_path(&options, &export, &mut errors);
     let params = reflect_params(signature, &runtime, &mut errors);
     let result = reflect_result(signature, &runtime, &mut errors);
     errors.finish()?;
@@ -178,8 +179,10 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     let registration = match &options.interface {
         Some(interface) => {
             let rust_path = public_path(options.public_path.as_ref(), &signature.ident, None);
+            let item_name = signature.ident.to_string();
             registration(
                 &runtime,
+                &item_name,
                 &quote! {
                     schema
                         .interface(#interface)
@@ -203,6 +206,31 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
 
         #registration
     })
+}
+
+/// Reports `path = …` where nothing reads it.
+///
+/// The path is written into a registration, and only a free function that
+/// names its interface registers itself. Anywhere else the option would be
+/// accepted and ignored, and generated forwarding would call the function by
+/// another path than the one written here.
+fn reject_unused_path(options: &ExportOptions, export: &Export, errors: &mut Errors) {
+    let Some(public_path) = &options.public_path else {
+        return;
+    };
+    match (export, &options.interface) {
+        (Export::Free, Some(_)) => {}
+        (Export::Free, None) => errors.report(
+            public_path,
+            "`path` is read only when the function registers itself; add \
+             `interface = \"…\"`, or give the path to `operation!` instead",
+        ),
+        (Export::Method { .. } | Export::Static | Export::Constructor, _) => errors.report(
+            public_path,
+            "`path` applies to a free function; the path of a resource's functions is \
+             given on their block, with `#[exports(path = …)]`",
+        ),
+    }
 }
 
 /// Reports `async`, `unsafe`, a variadic parameter and type or const

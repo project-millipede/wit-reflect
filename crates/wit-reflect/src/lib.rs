@@ -373,6 +373,9 @@
 //! in the repository is the worked example; `docs/phases.md` records the
 //! evidence and the limits of each phase.
 
+// On docs.rs, mark each item that needs a feature or a target with a badge.
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod bindings;
 pub mod component;
 mod error;
@@ -394,7 +397,7 @@ pub mod tasks;
 mod types;
 
 pub use error::{SchemaError, SchemaErrors};
-pub use forwarding::{ForwardingError, ForwardingErrors};
+pub use forwarding::{GenerationError, GenerationErrors};
 pub use function::{Function, Method, Operation, Param};
 pub use graph::TypeGraph;
 pub use identifier::IdentifierError;
@@ -737,6 +740,21 @@ pub use wit_reflect_macros::named;
 /// The setting applies to the package's library target. A generic item uses no
 /// map, because the choice needs a concrete field type; a foreign field there
 /// takes a rule.
+///
+/// A documentation test of that library is the one exception. It is a crate
+/// of its own, in which `crate::…` names the test, but Cargo builds it under
+/// the library's name, so the derive cannot tell the two apart. It looks for
+/// the map at the path the manifest gives and fails with "cannot find type
+/// `Representations` in the crate root". A derive in a documentation test
+/// therefore names the map by its public path:
+///
+/// ```text
+/// #[derive(WitType)]
+/// #[wit(map = my_crate::wit::Representations)]
+/// struct Sample {
+///     value: u64,
+/// }
+/// ```
 #[cfg(feature = "derive")]
 pub use wit_reflect_macros::representations;
 

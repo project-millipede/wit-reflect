@@ -177,6 +177,9 @@ struct Failure {
     retries: usize,
     #[wit(skip)]
     cause: Option<Box<dyn Error + Send + Sync>>,
+    // Names its own type, which a skipped field may do: it is not exported.
+    #[wit(skip)]
+    earlier: Option<Box<Failure>>,
 }
 
 impl fmt::Display for Failure {
@@ -278,8 +281,8 @@ interface inspection {
 /// Each rule replaces the stored type with its declared wire type: foreign
 /// types through `remote`, `into` and a sibling-dependent `with`, formatted
 /// values through `display`, `usize` with or without `widen`. Skipped fields are
-/// absent, and a computed message leads a struct's record and turns an enum
-/// into a record of its cases.
+/// absent, also one that names its own type, and a computed message leads a
+/// struct's record and turns an enum into a record of its cases.
 #[test]
 fn ruled_owner_types_render_their_declared_wire_shapes() -> Result<(), Box<dyn Error>> {
     let package_name = "example:rules@0.1.0".parse()?;

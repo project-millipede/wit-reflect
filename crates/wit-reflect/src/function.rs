@@ -126,7 +126,7 @@ pub struct Method<R: ?Sized> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MethodKind {
     /// Called on a borrowed resource.
-    Method {
+    Borrowing {
         /// Whether the Rust method takes `&mut self`.
         exclusive: bool,
     },
@@ -140,7 +140,7 @@ impl<R: ?Sized> Method<R> {
     /// Creates a function called on a borrowed `R`, declared with `&self`.
     #[must_use]
     pub fn borrowing(function: Function) -> Self {
-        Self::new(function, MethodKind::Method { exclusive: false })
+        Self::new(function, MethodKind::Borrowing { exclusive: false })
     }
 
     /// Creates a function called on a borrowed `R`, declared with `&mut self`.
@@ -149,7 +149,7 @@ impl<R: ?Sized> Method<R> {
     /// obtains exclusive access through the resource's cell.
     #[must_use]
     pub fn borrowing_mut(function: Function) -> Self {
-        Self::new(function, MethodKind::Method { exclusive: true })
+        Self::new(function, MethodKind::Borrowing { exclusive: true })
     }
 
     /// Creates an associated function of `R` without a receiver: a WIT
