@@ -12,7 +12,7 @@ use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{
     Data, DataEnum, DataStruct, DeriveInput, Field, Fields, FieldsNamed, Generics, Ident, LitStr,
-    Path, Variant, parse_quote,
+    Path, Variant, WherePredicate, parse_quote,
 };
 
 use crate::attributes::{
@@ -397,15 +397,11 @@ fn names_item(tokens: TokenStream, item: &Ident) -> bool {
 /// `generics` with `bound` required of every type parameter.
 pub(crate) fn with_bounds(generics: &Generics, bound: &TokenStream) -> Generics {
     let mut bounded = generics.clone();
-    let type_parameters: Vec<Ident> = generics
-        .type_params()
-        .map(|parameter| parameter.ident.clone())
-        .collect();
     let where_clause = bounded.make_where_clause();
-    for type_parameter in type_parameters {
-        where_clause
-            .predicates
-            .push(parse_quote!(#type_parameter: #bound));
+    for type_parameter in generics.type_params() {
+        let ident = &type_parameter.ident;
+        let predicate: WherePredicate = parse_quote!(#ident: #bound);
+        where_clause.predicates.push(predicate);
     }
     bounded
 }

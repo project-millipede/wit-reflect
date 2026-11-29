@@ -1,10 +1,10 @@
 //! Expansion of `operation!(path)`.
 
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::quote;
 use syn::ExprPath;
 
-use crate::names::companion_ident;
+use crate::names::{companion_ident, path_text};
 
 /// Pair the companion of an exported function with the path as written.
 ///
@@ -12,12 +12,7 @@ use crate::names::companion_ident;
 /// function by it.
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let function_path: ExprPath = syn::parse2(input)?;
-    // Token text separates tokens with spaces; a path has none.
-    let written_path: String = function_path
-        .to_token_stream()
-        .to_string()
-        .split_whitespace()
-        .collect();
+    let written_path = path_text(&function_path);
 
     let mut companion_path = function_path;
     let Some(function_segment) = companion_path.path.segments.last_mut() else {

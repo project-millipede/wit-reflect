@@ -32,10 +32,7 @@ impl FromStr for PackageName {
             reason,
         };
 
-        let (path, version_text) = match input.split_once('@') {
-            Some((path, version_text)) => (path, Some(version_text)),
-            None => (input, None),
-        };
+        let (path, version_text) = split_version(input);
         let Some((namespace, name)) = path.split_once(':') else {
             return Err(invalid(Reason::MissingNamespace));
         };
@@ -92,10 +89,7 @@ impl fmt::Display for PackageName {
 ///
 /// On failure, returns the reason as the tail of a sentence.
 pub(crate) fn validate_interface_path(path: &str) -> Result<(), String> {
-    let (unversioned_path, version_text) = match path.split_once('@') {
-        Some((unversioned_path, version_text)) => (unversioned_path, Some(version_text)),
-        None => (path, None),
-    };
+    let (unversioned_path, version_text) = split_version(path);
     let Some((package_text, interface)) = unversioned_path.split_once('/') else {
         return Err("it does not follow `namespace:package/interface`".to_owned());
     };
@@ -111,6 +105,16 @@ pub(crate) fn validate_interface_path(path: &str) -> Result<(), String> {
     match package_parse {
         Ok(_) => Ok(()),
         Err(error) => Err(error.reason.to_string()),
+    }
+}
+
+/// Splits `text` at its first `@` into the part before it and the version
+/// after it, if there is one.
+fn split_version(text: &str) -> (&str, Option<&str>) {
+    let split_text = text.split_once('@');
+    match split_text {
+        Some((unversioned_text, version_text)) => (unversioned_text, Some(version_text)),
+        None => (text, None),
     }
 }
 

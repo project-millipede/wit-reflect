@@ -52,8 +52,7 @@ pub(crate) fn public_path(
     };
     match declared_path {
         Some(declared_path) => {
-            // Token text separates tokens with spaces; a path has none.
-            let written_path = declared_path.to_token_stream().to_string().replace(' ', "");
+            let written_path = path_text(declared_path);
             let public_path = format!("{written_path}{member_suffix}");
             quote! { #public_path }
         }
@@ -62,6 +61,16 @@ pub(crate) fn public_path(
             quote! { ::core::concat!(::core::env!("CARGO_CRATE_NAME"), #path_in_crate) }
         }
     }
+}
+
+/// Returns the source text of `path`, such as `owner::module::Type`.
+///
+/// Token text separates tokens with spaces; a path has none.
+pub(crate) fn path_text(path: &impl ToTokens) -> String {
+    let tokens = path.to_token_stream();
+    let spaced_text = tokens.to_string();
+    let words = spaced_text.split_whitespace();
+    words.collect()
 }
 
 /// An item that registers `declaration` for schemas built from the registry.

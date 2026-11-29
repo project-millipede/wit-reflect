@@ -596,19 +596,27 @@ impl Renderer<'_> {
                 }
             }
             // The bindings use an unchanged type itself, under its own path.
-            Type::Named(key) if self.owner_paths.contains_key(key) => {
-                self.owner_paths[key].to_owned()
+            Type::Named(key) => {
+                let owner_path = self.owner_paths.get(key);
+                match owner_path {
+                    Some(owner_path) => (*owner_path).to_owned(),
+                    None => self.module_type(*key, module),
+                }
             }
-            Type::Named(key) | Type::Own(key) => {
-                format!("{module}::{}", rust_type_name(&self.type_name(*key)))
-            }
+            Type::Own(key) => self.module_type(*key, module),
             Type::Borrow(key) => {
-                format!(
-                    "{module}::{}Borrow<'_>",
-                    rust_type_name(&self.type_name(*key))
-                )
+                let module_type = self.module_type(*key, module);
+                format!("{module_type}Borrow<'_>")
             }
         }
+    }
+
+    /// Returns the Rust type wit-bindgen defines for the named type `key`
+    /// inside `module`.
+    fn module_type(&self, key: TypeKey, module: &str) -> String {
+        let wit_name = self.type_name(key);
+        let rust_name = rust_type_name(&wit_name);
+        format!("{module}::{rust_name}")
     }
 }
 

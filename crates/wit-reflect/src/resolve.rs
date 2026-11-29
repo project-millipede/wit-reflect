@@ -113,6 +113,16 @@ pub(crate) enum FunctionKind {
     Constructor,
 }
 
+impl From<MethodKind> for FunctionKind {
+    fn from(kind: MethodKind) -> Self {
+        match kind {
+            MethodKind::Method { exclusive } => Self::Method { exclusive },
+            MethodKind::Static => Self::Static,
+            MethodKind::Constructor => Self::Constructor,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedParam {
     pub(crate) name: &'static str,
@@ -1190,18 +1200,14 @@ impl InterfaceScope<'_, '_> {
                 Body::Enum(resolved_cases)
             }
             TypeDefKind::Resource => {
-                let resolved_functions = methods
-                    .iter()
-                    .map(|method| {
-                        let kind = match method.kind {
-                            MethodKind::Method { exclusive } => FunctionKind::Method { exclusive },
-                            MethodKind::Static => FunctionKind::Static,
-                            MethodKind::Constructor => FunctionKind::Constructor,
-                        };
+                let mut resolved_functions = Vec::with_capacity(methods.len());
+                for method in methods {
+                    let kind = FunctionKind::from(method.kind);
+                    let resolved_function =
                         self.names
-                            .function(&method.function, kind, method.rust_path)
-                    })
-                    .collect();
+                            .function(&method.function, kind, method.rust_path);
+                    resolved_functions.push(resolved_function);
+                }
                 Body::Resource(resolved_functions)
             }
         };
