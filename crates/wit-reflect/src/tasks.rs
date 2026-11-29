@@ -60,7 +60,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::error::SchemaErrors;
-use crate::forwarding::ForwardingErrors;
+use crate::forwarding::GenerationErrors;
 use crate::function::Function;
 use crate::package_name::PackageName;
 use crate::registry::NothingRegistered;
@@ -88,7 +88,7 @@ pub enum TaskError {
 
     /// The component's Rust files cannot be generated from the contract.
     #[error(transparent)]
-    Forwarding(#[from] ForwardingErrors),
+    Generation(#[from] GenerationErrors),
 
     /// A generated file cannot be read or written.
     ///

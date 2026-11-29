@@ -394,7 +394,7 @@ pub mod tasks;
 mod types;
 
 pub use error::{SchemaError, SchemaErrors};
-pub use forwarding::{ForwardingError, ForwardingErrors};
+pub use forwarding::{GenerationError, GenerationErrors};
 pub use function::{Function, Method, Operation, Param};
 pub use graph::TypeGraph;
 pub use identifier::IdentifierError;

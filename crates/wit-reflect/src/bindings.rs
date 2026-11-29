@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::forwarding::ForwardingErrors;
+use crate::forwarding::GenerationErrors;
 use crate::resolve::{ResolvedPackage, World};
 
 const INDENT: &str = "    ";
@@ -57,12 +57,12 @@ impl ResolvedPackage {
     ///
     /// # Errors
     ///
-    /// Returns [`ForwardingError::UnknownWorld`](crate::ForwardingError::UnknownWorld)
+    /// Returns [`GenerationError::UnknownWorld`](crate::GenerationError::UnknownWorld)
     /// if the schema declares no world of that name.
-    pub fn bindings(&self, world: &str) -> Result<String, ForwardingErrors> {
+    pub fn bindings(&self, world: &str) -> Result<String, GenerationErrors> {
         // 1. The world.
         let Some(declared_world) = self.world(world) else {
-            return Err(ForwardingErrors::unknown_world(world));
+            return Err(GenerationErrors::unknown_world(world));
         };
 
         // 2. The `with` entries.

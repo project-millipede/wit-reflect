@@ -37,10 +37,11 @@ const RUST_KEYWORDS: &[&str] = &[
     "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// One reason the forwarding file cannot be generated.
+/// One reason the component's Rust files cannot be generated: the bindings
+/// file or the forwarding file.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum ForwardingError {
+pub enum GenerationError {
     /// The schema declares no world of that name.
     #[error("the schema declares no world named `{world}`")]
     UnknownWorld {
@@ -101,15 +102,15 @@ pub enum ForwardingError {
 
 /// Every problem found while generating a component's Rust files. Never empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForwardingErrors {
-    errors: Vec<ForwardingError>,
+pub struct GenerationErrors {
+    errors: Vec<GenerationError>,
 }
 
-impl ForwardingErrors {
+impl GenerationErrors {
     /// Returns the single problem that the schema declares no world named
     /// `world`.
     pub(crate) fn unknown_world(world: &str) -> Self {
-        let unknown_world = ForwardingError::UnknownWorld {
+        let unknown_world = GenerationError::UnknownWorld {
             world: world.to_owned(),
         };
         Self {
@@ -118,7 +119,7 @@ impl ForwardingErrors {
     }
 
     /// Succeeds when nothing was reported; otherwise returns all reports.
-    fn check(errors: Vec<ForwardingError>) -> Result<(), Self> {
+    fn check(errors: Vec<GenerationError>) -> Result<(), Self> {
         if errors.is_empty() {
             Ok(())
         } else {
@@ -128,23 +129,23 @@ impl ForwardingErrors {
 
     /// Returns an iterator over the individual problems, in the order they were
     /// found.
-    pub fn iter(&self) -> std::slice::Iter<'_, ForwardingError> {
+    pub fn iter(&self) -> std::slice::Iter<'_, GenerationError> {
         self.errors.iter()
     }
 }
 
-impl IntoIterator for ForwardingErrors {
-    type Item = ForwardingError;
-    type IntoIter = std::vec::IntoIter<ForwardingError>;
+impl IntoIterator for GenerationErrors {
+    type Item = GenerationError;
+    type IntoIter = std::vec::IntoIter<GenerationError>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.errors.into_iter()
     }
 }
 
-impl<'errors> IntoIterator for &'errors ForwardingErrors {
-    type Item = &'errors ForwardingError;
-    type IntoIter = std::slice::Iter<'errors, ForwardingError>;
+impl<'errors> IntoIterator for &'errors GenerationErrors {
+    type Item = &'errors GenerationError;
+    type IntoIter = std::slice::Iter<'errors, GenerationError>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -152,7 +153,7 @@ impl<'errors> IntoIterator for &'errors ForwardingErrors {
 }
 
 /// One line per problem, so a generator's output lists them all.
-impl fmt::Display for ForwardingErrors {
+impl fmt::Display for GenerationErrors {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "the component's Rust files cannot be generated:")?;
         for error in &self.errors {
@@ -162,7 +163,7 @@ impl fmt::Display for ForwardingErrors {
     }
 }
 
-impl std::error::Error for ForwardingErrors {}
+impl std::error::Error for GenerationErrors {}
 
 impl ResolvedPackage {
     /// Renders the Rust source that implements the interfaces `world` exports.
@@ -197,14 +198,14 @@ impl ResolvedPackage {
     ///
     /// # Errors
     ///
-    /// Returns every [`ForwardingError`] found: an unknown world, a parameter
+    /// Returns every [`GenerationError`] found: an unknown world, a parameter
     /// or result that generated forwarding cannot pass, an operation path
     /// that is not absolute, and a resource whose Rust type cannot be
     /// determined.
-    pub fn forwarding(&self, world: &str) -> Result<String, ForwardingErrors> {
+    pub fn forwarding(&self, world: &str) -> Result<String, GenerationErrors> {
         // 1. The world.
         let Some(exported_world) = self.world(world) else {
-            return Err(ForwardingErrors::unknown_world(world));
+            return Err(GenerationErrors::unknown_world(world));
         };
 
         // 2. The Rust type of each resource.
@@ -251,7 +252,7 @@ impl ResolvedPackage {
         }
 
         // 5. The text, or every problem.
-        ForwardingErrors::check(renderer.errors)?;
+        GenerationErrors::check(renderer.errors)?;
         Ok(renderer.text)
     }
 
@@ -278,7 +279,7 @@ impl ResolvedPackage {
 /// `owner::Session::inspect` names a function of `owner::Session`.
 fn resource_types(
     interfaces: &[Interface],
-    errors: &mut Vec<ForwardingError>,
+    errors: &mut Vec<GenerationError>,
 ) -> HashMap<TypeKey, String> {
     let mut resource_types = HashMap::new();
     for interface in interfaces {
@@ -302,7 +303,7 @@ fn resource_types(
                 [owning_type] => {
                     resource_types.insert(key, (*owning_type).to_owned());
                 }
-                _ => errors.push(ForwardingError::MixedResourceTypes {
+                _ => errors.push(GenerationError::MixedResourceTypes {
                     resource: definition.name.clone(),
                     types: owning_types.into_iter().map(str::to_owned).collect(),
                 }),
@@ -352,7 +353,7 @@ struct Renderer<'package> {
     /// The owner path of every type the bindings use unchanged.
     owner_paths: HashMap<TypeKey, &'static str>,
     resource_types: HashMap<TypeKey, String>,
-    errors: Vec<ForwardingError>,
+    errors: Vec<GenerationError>,
     text: String,
 }
 
@@ -451,14 +452,14 @@ impl<'package> Renderer<'package> {
     fn report_unknown_resource(&mut self, resource: &str) {
         // A resource with functions of several types was reported as such.
         let is_reported = self.errors.iter().any(|error| match error {
-            ForwardingError::UnknownResourceType { resource: reported }
-            | ForwardingError::MixedResourceTypes {
+            GenerationError::UnknownResourceType { resource: reported }
+            | GenerationError::MixedResourceTypes {
                 resource: reported, ..
             } => reported == resource,
             _ => false,
         });
         if !is_reported {
-            self.errors.push(ForwardingError::UnknownResourceType {
+            self.errors.push(GenerationError::UnknownResourceType {
                 resource: resource.to_owned(),
             });
         }
@@ -480,7 +481,7 @@ impl<'package> Renderer<'package> {
             && !function.rust_path.starts_with("self::")
             && !function.rust_path.starts_with("super::");
         if !is_absolute {
-            self.errors.push(ForwardingError::RelativePath {
+            self.errors.push(GenerationError::RelativePath {
                 function: label.to_owned(),
                 path: function.rust_path,
             });
@@ -505,7 +506,7 @@ impl<'package> Renderer<'package> {
         let mut preparations = Vec::new();
         for param in &function.params {
             if !is_supported_parameter(&param.reflected) {
-                self.errors.push(ForwardingError::UnsupportedParameter {
+                self.errors.push(GenerationError::UnsupportedParameter {
                     function: label.to_owned(),
                     parameter: param.name,
                 });
@@ -519,7 +520,7 @@ impl<'package> Renderer<'package> {
 
         let returns_handle = matches!(function.result_type, Type::Own(_));
         if !returns_handle && contains_handle(&function.result_type) {
-            self.errors.push(ForwardingError::NestedHandle {
+            self.errors.push(GenerationError::NestedHandle {
                 function: label.to_owned(),
             });
         }
