@@ -67,7 +67,27 @@ impl ExportsOptions {
             }
         });
         parser.parse2(arguments)?;
+        options.reject_repeated_functions()?;
         Ok(options)
+    }
+
+    /// Reports a function that the attribute lists more than once, at its
+    /// second listing.
+    ///
+    /// Listing marks a function, so a second listing would otherwise be
+    /// reported as a function that is listed and marked, or, on a trait,
+    /// define its companion twice.
+    fn reject_repeated_functions(&self) -> syn::Result<()> {
+        let numbered_functions = self.listed.iter().enumerate();
+        for (position, function) in numbered_functions {
+            let earlier_functions = &self.listed[..position];
+            if earlier_functions.contains(function) {
+                let message = format!("`{function}` is listed more than once");
+                let error = syn::Error::new_spanned(function, message);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 }
 
