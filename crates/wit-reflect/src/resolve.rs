@@ -1117,15 +1117,16 @@ fn resolve_worlds(
         let mut seen_items = HashSet::new();
         let mut items = Vec::with_capacity(world.items.len());
         for item in &world.items {
+            // The interface of this package that the item names, if any.
+            let interface = declarations
+                .iter()
+                .position(|declaration| declaration.name == item.target);
             // An external interface is named by a path, which contains `:`.
             let target = if item.target.contains(':') {
                 check_interface_path(&item.target, errors);
                 item.target.clone()
             } else {
-                let is_declared = declarations
-                    .iter()
-                    .any(|declaration| declaration.name == item.target);
-                if !is_declared {
+                if interface.is_none() {
                     errors.push(SchemaError::UnknownInterface {
                         world: world.name.clone(),
                         interface: item.target.clone(),
@@ -1150,9 +1151,6 @@ fn resolve_worlds(
                     item: item_name.clone(),
                 });
             }
-            let interface = declarations
-                .iter()
-                .position(|declaration| declaration.name == item.target);
             items.push(ResolvedWorldItem {
                 direction: item.direction,
                 label: item.label.clone(),
