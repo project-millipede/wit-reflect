@@ -249,15 +249,24 @@ fn parse_functions(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Functi
         let returns = entries.string("returns");
         let docs = entries.string("docs");
         entries.finish();
-        if let (Some(interface), Some(name), Some(path)) = (interface, name, path) {
-            functions.push(FunctionSetting {
-                interface,
-                name,
-                returns,
-                path,
-                docs,
-            });
-        }
+        // An entry without one of its required keys is left out; the missing
+        // key is already among the problems.
+        let Some(interface) = interface else {
+            continue;
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        let Some(path) = path else {
+            continue;
+        };
+        functions.push(FunctionSetting {
+            interface,
+            name,
+            returns,
+            path,
+            docs,
+        });
     }
     functions
 }

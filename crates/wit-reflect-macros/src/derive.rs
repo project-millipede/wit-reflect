@@ -52,8 +52,10 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     // 2. One plan for reflection and lowering.
     let mut shape = Shape::plan(input, &container, &mut errors);
     let map = item_map(input, &container, &mut errors);
-    if let (Some(planned_shape), Some(map)) = (&mut shape, &map) {
-        planned_shape.look_up_in(map);
+    if let Some(planned_shape) = &mut shape {
+        if let Some(map) = &map {
+            planned_shape.look_up_in(map);
+        }
     }
 
     // 3. The parts that do not depend on the plan.

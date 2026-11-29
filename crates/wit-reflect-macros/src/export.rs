@@ -126,12 +126,15 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     let mut errors = Errors::default();
     reject_unsupported_qualifiers(signature, &mut errors);
     let export = classify(signature, &options, &mut errors);
-    if let (Some(interface), false) = (&options.interface, matches!(export, Export::Free)) {
-        errors.report(
-            interface,
-            "`interface` applies to a free function; a resource's functions are \
-             exported from the resource's interface",
-        );
+    let is_free_function = matches!(export, Export::Free);
+    if let Some(interface) = &options.interface {
+        if !is_free_function {
+            errors.report(
+                interface,
+                "`interface` applies to a free function; a resource's functions are \
+                 exported from the resource's interface",
+            );
+        }
     }
     let params = reflect_params(signature, &runtime, &mut errors);
     let result = reflect_result(signature, &runtime, &mut errors);
@@ -271,7 +274,8 @@ fn reflect_params(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
             );
             continue;
         }
-        let param = match &*parameter.ty {
+        let parameter_type: &Type = &parameter.ty;
+        let param = match parameter_type {
             Type::Reference(reference) => {
                 if let Some(mutability) = &reference.mutability {
                     errors.report(
@@ -311,7 +315,10 @@ fn reflect_params(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
 /// is not visible here and fails later, when the component crate compiles.
 fn platform_sized_integer(parameter_type: &Type) -> Option<&Type> {
     let written = match parameter_type {
-        Type::Reference(reference) => &*reference.elem,
+        Type::Reference(reference) => {
+            let referent: &Type = &reference.elem;
+            referent
+        }
         owned_type => owned_type,
     };
     let Type::Path(type_path) = written else {
@@ -323,7 +330,8 @@ fn platform_sized_integer(parameter_type: &Type) -> Option<&Type> {
 
 /// Returns the WIT name of a parameter bound to a plain identifier.
 fn parameter_name(parameter: &PatType, errors: &mut Errors) -> Option<LitStr> {
-    match &*parameter.pat {
+    let written_pattern: &Pat = &parameter.pat;
+    match written_pattern {
         Pat::Ident(binding) if binding.subpat.is_none() => {
             let name = kebab_name(&binding.ident, None);
             Some(name)
@@ -344,7 +352,8 @@ fn reflect_result(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
     let ReturnType::Type(_, result_type) = &signature.output else {
         return quote! { <() as #runtime::WitType>::wit_type(graph) };
     };
-    match &**result_type {
+    let result_type: &Type = result_type;
+    match result_type {
         Type::Reference(reference) => {
             errors.report(
                 reference,
