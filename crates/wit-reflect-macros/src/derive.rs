@@ -47,10 +47,12 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let container = ContainerAttributes::parse(&input.attrs, &mut errors);
     let runtime = runtime_path(container.crate_path.as_ref());
     reject_lifetimes(&input.generics, &mut errors);
-    reject_self_reference(input, &mut errors);
 
     // 2. One plan for reflection and lowering.
     let mut shape = Shape::plan(input, &container, &mut errors);
+    if let Some(planned_shape) = &shape {
+        reject_self_reference(planned_shape, &input.ident, &mut errors);
+    }
     let map = item_map(input, &container, &mut errors);
     if let Some(planned_shape) = &mut shape {
         if let Some(map) = &map {
@@ -393,28 +395,27 @@ pub(crate) fn reject_lifetimes(generics: &Generics, errors: &mut Errors) {
     }
 }
 
-/// Reports a field whose type names the item itself.
+/// Reports a field that is exported as declared and whose type names the item
+/// itself.
 ///
 /// WIT types cannot be recursive, and the wire parts of such a type would be
 /// infinitely nested. Without this check the compiler reports only an
 /// overflow while evaluating the parts. Recursion through another type is not
 /// visible here and is still reported that way.
-fn reject_self_reference(input: &DeriveInput, errors: &mut Errors) {
-    let mut fields: Vec<&Field> = Vec::new();
-    match &input.data {
-        Data::Struct(data) => fields.extend(&data.fields),
-        Data::Enum(data) => {
-            for variant in &data.variants {
-                fields.extend(&variant.fields);
-            }
+///
+/// A field with a rule is not checked. A skipped field is not exported, and
+/// every other rule exports another type in the field's place, so the item's
+/// own type does not reach the contract through it.
+fn reject_self_reference(shape: &Shape<'_>, item: &Ident, errors: &mut Errors) {
+    for field in shape.fields() {
+        if field.rule.is_some() {
+            continue;
         }
-        Data::Union(_) => {}
-    }
-    for field in fields {
-        let type_tokens = field.ty.to_token_stream();
-        if names_item(type_tokens, &input.ident) {
+        let field_type = &field.field.ty;
+        let type_tokens = field_type.to_token_stream();
+        if names_item(type_tokens, item) {
             errors.report(
-                &field.ty,
+                field_type,
                 "this field contains the type it belongs to; a WIT type cannot be recursive",
             );
         }
@@ -577,6 +578,27 @@ impl<'input> Shape<'input> {
                 None
             }
         }
+    }
+
+    /// Returns every planned field: those of the record, the wrapped field,
+    /// or the fields of every case.
+    fn fields(&self) -> Vec<&FieldPlan<'input>> {
+        let mut planned_fields = Vec::new();
+        match self {
+            Self::Record(fields) => planned_fields.extend(fields),
+            Self::Transparent(field) => planned_fields.push(field),
+            Self::Enum(cases) => {
+                for case in cases {
+                    match &case.payload {
+                        CasePayload::Unit => {}
+                        CasePayload::Tuple(fields) | CasePayload::Record { fields, .. } => {
+                            planned_fields.extend(fields);
+                        }
+                    }
+                }
+            }
+        }
+        planned_fields
     }
 
     /// Routes every field without a rule through `map`.
