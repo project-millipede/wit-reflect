@@ -13,7 +13,7 @@ use syn::{
     ReturnType, Safety, Signature, Type,
 };
 
-use crate::attributes::{Errors, set_once};
+use crate::attributes::{Errors, parse_once, parse_value};
 use crate::names::{
     companion_ident, kebab_name, public_path, registration, runtime_path, with_docs,
 };
@@ -52,17 +52,23 @@ impl ExportOptions {
     /// Parses one argument of `#[export(...)]` into `self`.
     fn parse_entry(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
         if meta.path.is_ident("name") {
-            set_once(&mut self.name, meta)
+            let name = parse_once(self.name.is_some(), meta)?;
+            self.name = Some(name);
+            Ok(())
         } else if meta.path.is_ident("interface") {
-            set_once(&mut self.interface, meta)
+            let interface = parse_once(self.interface.is_some(), meta)?;
+            self.interface = Some(interface);
+            Ok(())
         } else if meta.path.is_ident("path") {
-            set_once(&mut self.public_path, meta)
+            let public_path = parse_once(self.public_path.is_some(), meta)?;
+            self.public_path = Some(public_path);
+            Ok(())
         } else if meta.path.is_ident("static") {
             self.associate(Association::Static, meta)
         } else if meta.path.is_ident("constructor") {
             self.associate(Association::Constructor, meta)
         } else if meta.path.is_ident("crate") {
-            let crate_path = meta.value()?.parse()?;
+            let crate_path = parse_value(meta)?;
             self.crate_path = Some(crate_path);
             Ok(())
         } else {

@@ -91,13 +91,15 @@ impl ComputedField {
         let mut function = None;
         meta.parse_nested_meta(|entry| {
             if entry.path.is_ident("name") {
-                set_once(&mut name, &entry)
+                let parsed_name = parse_once(name.is_some(), &entry)?;
+                name = Some(parsed_name);
+                Ok(())
             } else if entry.path.is_ident("into") {
-                let parsed_type = entry.value()?.parse()?;
+                let parsed_type = parse_value(&entry)?;
                 wire_type = Some(parsed_type);
                 Ok(())
             } else if entry.path.is_ident("with") {
-                let parsed_function = entry.value()?.parse()?;
+                let parsed_function = parse_value(&entry)?;
                 function = Some(parsed_function);
                 Ok(())
             } else {
@@ -126,14 +128,18 @@ impl ContainerAttributes {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_once(&mut parsed.name, &meta)
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                Ok(())
             } else if meta.path.is_ident("interface") {
-                set_once(&mut parsed.interface, &meta)
+                let interface = parse_once(parsed.interface.is_some(), &meta)?;
+                parsed.interface = Some(interface);
+                Ok(())
             } else if meta.path.is_ident("transparent") {
                 parsed.transparent = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = meta.value()?.parse()?;
+                let crate_path = parse_value(&meta)?;
                 parsed.crate_path = Some(crate_path);
                 Ok(())
             } else if meta.path.is_ident("field") {
@@ -141,7 +147,7 @@ impl ContainerAttributes {
                 parsed.computed_fields.push(computed_field);
                 Ok(())
             } else if meta.path.is_ident("display") {
-                let name = meta.value()?.parse()?;
+                let name = parse_value(&meta)?;
                 parsed.computed_fields.push(ComputedField::display(name));
                 Ok(())
             } else if meta.path.is_ident("skip") {
@@ -151,16 +157,24 @@ impl ContainerAttributes {
                     Ok(())
                 })
             } else if meta.path.is_ident("map") {
-                set_once(&mut parsed.map, &meta)
+                let map = parse_once(parsed.map.is_some(), &meta)?;
+                parsed.map = Some(map);
+                Ok(())
             } else if meta.path.is_ident("cases") {
-                set_once(&mut parsed.cases, &meta)
+                let cases = parse_once(parsed.cases.is_some(), &meta)?;
+                parsed.cases = Some(cases);
+                Ok(())
             } else if meta.path.is_ident("remote") {
-                set_once(&mut parsed.remote, &meta)
+                let remote = parse_once(parsed.remote.is_some(), &meta)?;
+                parsed.remote = Some(remote);
+                Ok(())
             } else if meta.path.is_ident("convert") {
                 parsed.convert = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                set_once(&mut parsed.public_path, &meta)
+                let public_path = parse_once(parsed.public_path.is_some(), &meta)?;
+                parsed.public_path = Some(public_path);
+                Ok(())
             } else {
                 Err(meta.error(
                     "expected `name`, `interface`, `transparent`, `field`, `display`, `skip`, \
@@ -219,13 +233,15 @@ impl FieldAttributes {
         // 1. The entries.
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                return set_once(&mut parsed.name, &meta);
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                return Ok(());
             }
             if meta.path.is_ident("with") {
                 if with_function.is_some() {
                     return Err(meta.error("`with` is given more than once"));
                 }
-                let function = meta.value()?.parse()?;
+                let function = parse_value(&meta)?;
                 with_function = Some((function, meta.path));
                 return Ok(());
             }
@@ -237,7 +253,7 @@ impl FieldAttributes {
             } else if meta.path.is_ident("skip") {
                 FieldRule::Skip
             } else if meta.path.is_ident("into") {
-                let wire_type = meta.value()?.parse()?;
+                let wire_type = parse_value(&meta)?;
                 FieldRule::Into {
                     wire_type,
                     function: None,
@@ -259,16 +275,31 @@ impl FieldAttributes {
 
         // 2. `with` joins its `into` rule.
         if let Some((with, declared_by)) = with_function {
-            match &mut parsed.rule {
+            // The rule is taken out and stored again: with its function when it
+            // is an `into` rule, unchanged otherwise.
+            let declared_rule = parsed.rule.take();
+            match declared_rule {
                 Some(DeclaredRule {
-                    rule: FieldRule::Into { function, .. },
-                    ..
-                }) => *function = Some(with),
-                _ => errors.report(
-                    declared_by,
-                    "`with` supplies the value of an `into` rule; \
-                     write `into = WireType, with = function`",
-                ),
+                    rule: FieldRule::Into { wire_type, .. },
+                    declared_by: into_declared_by,
+                }) => {
+                    let rule = FieldRule::Into {
+                        wire_type,
+                        function: Some(with),
+                    };
+                    parsed.rule = Some(DeclaredRule {
+                        rule,
+                        declared_by: into_declared_by,
+                    });
+                }
+                other_rule => {
+                    parsed.rule = other_rule;
+                    errors.report(
+                        declared_by,
+                        "`with` supplies the value of an `into` rule; \
+                         write `into = WireType, with = function`",
+                    );
+                }
             }
         }
         parsed
@@ -288,9 +319,13 @@ impl VariantAttributes {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_once(&mut parsed.name, &meta)
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                Ok(())
             } else if meta.path.is_ident("payload") {
-                set_once(&mut parsed.payload, &meta)
+                let payload = parse_once(parsed.payload.is_some(), &meta)?;
+                parsed.payload = Some(payload);
+                Ok(())
             } else {
                 Err(meta.error("expected `name` or `payload`"))
             }
@@ -319,22 +354,29 @@ fn parse_wit_attributes(
     }
 }
 
-/// Parses the value of `meta` into `slot`, rejecting a key given twice.
+/// Parses the value of `meta`, rejecting a key that was `already_given`.
 ///
-/// One rule for every option, so each repeated key is reported the same way:
-/// `` `name` is given more than once ``.
-pub(crate) fn set_once<T: Parse>(
-    slot: &mut Option<T>,
+/// The caller says whether it holds a value for the key, and stores the new
+/// one. One rule for every option, so each repeated key is reported the same
+/// way: `` `name` is given more than once ``.
+pub(crate) fn parse_once<T: Parse>(
+    already_given: bool,
     meta: &ParseNestedMeta<'_>,
-) -> syn::Result<()> {
-    if slot.is_some() {
+) -> syn::Result<T> {
+    if already_given {
         let key = meta.path.to_token_stream();
         let message = format!("`{key}` is given more than once");
         return Err(meta.error(message));
     }
-    let value = meta.value()?.parse()?;
-    *slot = Some(value);
-    Ok(())
+    parse_value(meta)
+}
+
+/// Parses the value written after `=` in `key = value`.
+///
+/// Finding the value and parsing it can each fail, so each is a statement.
+pub(crate) fn parse_value<T: Parse>(meta: &ParseNestedMeta<'_>) -> syn::Result<T> {
+    let value_tokens = meta.value()?;
+    value_tokens.parse()
 }
 
 /// Returns the item's `///` documentation, one line per comment line.
