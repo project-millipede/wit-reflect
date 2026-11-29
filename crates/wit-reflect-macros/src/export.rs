@@ -142,6 +142,7 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
             );
         }
     }
+    reject_unused_path(&options, &export, &mut errors);
     let params = reflect_params(signature, &runtime, &mut errors);
     let result = reflect_result(signature, &runtime, &mut errors);
     errors.finish()?;
@@ -205,6 +206,31 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
 
         #registration
     })
+}
+
+/// Reports `path = …` where nothing reads it.
+///
+/// The path is written into a registration, and only a free function that
+/// names its interface registers itself. Anywhere else the option would be
+/// accepted and ignored, and generated forwarding would call the function by
+/// another path than the one written here.
+fn reject_unused_path(options: &ExportOptions, export: &Export, errors: &mut Errors) {
+    let Some(public_path) = &options.public_path else {
+        return;
+    };
+    match (export, &options.interface) {
+        (Export::Free, Some(_)) => {}
+        (Export::Free, None) => errors.report(
+            public_path,
+            "`path` is read only when the function registers itself; add \
+             `interface = \"…\"`, or give the path to `operation!` instead",
+        ),
+        (Export::Method { .. } | Export::Static | Export::Constructor, _) => errors.report(
+            public_path,
+            "`path` applies to a free function; the path of a resource's functions is \
+             given on their block, with `#[exports(path = …)]`",
+        ),
+    }
 }
 
 /// Reports `async`, `unsafe`, a variadic parameter and type or const
