@@ -125,3 +125,37 @@ representation instead of parsing the input twice.
 Example: the `WitType` derive plans an item once and generates the schema
 reflection and the lowering from that plan, so a rule cannot apply to one and
 not the other.
+
+## 12. Comments follow one scheme
+
+**Rule:** a doc comment states its parts in this order, most important first.
+Only the summary is required.
+
+1. **Summary.** One sentence. A function's summary is in the third person and
+   says what it returns or does: "Returns the declared WIT name…", "Reports a
+   field whose type names the item itself." A constructor "Creates…". A type,
+   field, variant or constant is summarized with a noun phrase: "The identity
+   of a named definition."
+2. **Description.** What the item guarantees, why it exists and what a caller
+   must know. Not a restatement of the code.
+3. **`# Steps`.** A numbered list for a function that runs in three or more
+   phases, or where the order of phases matters. The body marks each phase
+   with the same number: `// 2. Resolve names.`
+4. **`# Errors`, `# Panics`, `# Safety`.** Required on public functions where
+   they apply; Clippy's pedantic group enforces the first two.
+5. **`# Examples`.** A doctest that asserts its result for a public item. An
+   internal helper whose result is not obvious from its signature gets a short
+   `text` block from input to output.
+
+Every function and type has a summary, private ones included. The methods of a
+trait implementation have none unless they behave unusually: the trait
+documents them.
+
+An inline comment (`//`) states why, an invariant the code relies on, or a step
+number. It never restates what the next line does.
+
+Example: `resolve` documents its two phases under `# Steps` and marks them in
+its body with `// 1.` and `// 2.`.
+
+[Rust API Guidelines: documentation](https://rust-lang.github.io/api-guidelines/documentation.html) ·
+[RFC 1574: API documentation conventions](https://rust-lang.github.io/rfcs/1574-more-api-documentation-conventions.html)
