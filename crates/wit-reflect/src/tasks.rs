@@ -267,7 +267,8 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{}", with_causes(&error));
+            let report = with_causes(&error);
+            eprintln!("{report}");
             ExitCode::FAILURE
         }
     }
