@@ -6,7 +6,7 @@ use syn::ExprPath;
 
 use crate::names::{companion_ident, path_text};
 
-/// Pair the companion of an exported function with the path as written.
+/// Pairs the companion of an exported function with the path as written.
 ///
 /// The path becomes part of generated forwarding code, which calls the
 /// function by it.

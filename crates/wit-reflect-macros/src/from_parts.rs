@@ -13,6 +13,8 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DataEnum, DataStruct, DeriveInput, Fields, Ident};
 
+/// Expands `#[derive(FromParts)]` on a generated binding type, or emits nothing
+/// for a shape wit-bindgen does not generate.
 pub(crate) fn expand(input: &DeriveInput) -> TokenStream {
     // Generated bindings that own their data have no parameters.
     if !input.generics.params.is_empty() {
@@ -26,7 +28,7 @@ pub(crate) fn expand(input: &DeriveInput) -> TokenStream {
     assembly.unwrap_or_default()
 }
 
-/// `impl<P0, P1> FromParts<Fields<(P0, (P1, ()))>> for Record`.
+/// Returns `impl<P0, P1> FromParts<Fields<(P0, (P1, ()))>> for Record`.
 fn record_assembly(ident: &Ident, data: &DataStruct) -> Option<TokenStream> {
     let Fields::Named(fields) = &data.fields else {
         return None;
@@ -66,10 +68,19 @@ fn record_assembly(ident: &Ident, data: &DataStruct) -> Option<TokenStream> {
     })
 }
 
+/// Returns
 /// `impl<P0, P1> FromParts<Cases<Either<P0, Either<P1, Never>>>> for Enum`.
+///
+/// # Steps
+///
+/// 1. One type parameter per case, nested into the choice type.
+/// 2. For each case, the bound on its payload and the arm that selects it.
+/// 3. The last arm matches the uninhabited end of the choice, so the `match`
+///    is exhaustive without a wildcard.
 fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
     let lower = quote! { ::wit_reflect::lower };
 
+    // 1. The choice type.
     let part_parameters: Vec<Ident> = (0..data.variants.len())
         .map(|position| format_ident!("Parts{position}"))
         .collect();
@@ -78,6 +89,7 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
         |later_cases, parameter| quote! { #lower::Either<#parameter, #later_cases> },
     );
 
+    // 2. A bound and an arm for each case.
     let mut bounds = Vec::with_capacity(data.variants.len());
     let mut arms = Vec::with_capacity(data.variants.len());
     for (position, variant) in data.variants.iter().enumerate() {
@@ -112,7 +124,7 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
         }
     }
 
-    // After every case only the uninhabited end of the choice remains.
+    // 3. After every case only the uninhabited end of the choice remains.
     let mut exhausted = quote! { never };
     for _ in 0..data.variants.len() {
         exhausted = quote! { #lower::Either::Next(#exhausted) };

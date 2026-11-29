@@ -14,6 +14,7 @@ pub(crate) struct Errors {
 }
 
 impl Errors {
+    /// Adds `error` to the errors reported together.
     pub(crate) fn push(&mut self, error: syn::Error) {
         match &mut self.combined {
             Some(combined) => combined.combine(error),
@@ -21,12 +22,17 @@ impl Errors {
         }
     }
 
-    /// Report `message` at the source location of `tokens`.
+    /// Reports `message` at the source location of `tokens`.
     pub(crate) fn report(&mut self, tokens: impl ToTokens, message: impl Display) {
         let error = syn::Error::new_spanned(tokens, message);
         self.push(error);
     }
 
+    /// Returns every collected error as one, or `Ok` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the combined error when anything was pushed or reported.
     pub(crate) fn finish(self) -> syn::Result<()> {
         match self.combined {
             Some(combined) => Err(combined),
@@ -67,7 +73,8 @@ pub(crate) struct ComputedField {
 }
 
 impl ComputedField {
-    /// `display = "name"`: the value's `Display` text as the field `name`.
+    /// Creates the computed field of `display = "name"`: the value's `Display`
+    /// text as the field `name`.
     fn display(name: LitStr) -> Self {
         Self {
             name,
@@ -76,6 +83,8 @@ impl ComputedField {
         }
     }
 
+    /// Parses `field(name = "…", into = W, with = function)`; all three keys
+    /// are required.
     fn parse(meta: &ParseNestedMeta<'_>) -> syn::Result<Self> {
         let mut name = None;
         let mut wire_type = None;
@@ -109,6 +118,10 @@ impl ComputedField {
 }
 
 impl ContainerAttributes {
+    /// Parses every `#[wit(...)]` attribute of a struct or enum.
+    ///
+    /// A malformed entry is reported to `errors` and the others are still
+    /// read, so one compilation shows every problem of the item.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
@@ -190,11 +203,20 @@ pub(crate) enum FieldRule {
 }
 
 impl FieldAttributes {
+    /// Parses every `#[wit(...)]` attribute of a field.
+    ///
+    /// # Steps
+    ///
+    /// 1. Read each entry; `name` and `with` are stored as they come, every
+    ///    other key is the field's one representation rule.
+    /// 2. Attach `with` to the `into` rule it modifies. Both orders are
+    ///    accepted, so this runs after every entry was read.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         // `with` modifies `into`, in either order, so it is combined afterwards.
         let mut with_function: Option<(ExprPath, Path)> = None;
 
+        // 1. The entries.
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
                 return set_once(&mut parsed.name, &meta);
@@ -235,6 +257,7 @@ impl FieldAttributes {
             Ok(())
         });
 
+        // 2. `with` joins its `into` rule.
         if let Some((with, declared_by)) = with_function {
             match &mut parsed.rule {
                 Some(DeclaredRule {
@@ -260,6 +283,7 @@ pub(crate) struct VariantAttributes {
 }
 
 impl VariantAttributes {
+    /// Parses every `#[wit(...)]` attribute of an enum variant.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
@@ -275,6 +299,10 @@ impl VariantAttributes {
     }
 }
 
+/// Calls `parse_entry` for each entry of every `#[wit(...)]` attribute.
+///
+/// Other attributes are skipped. An attribute that fails to parse is reported
+/// to `errors`, and the remaining attributes are still read.
 fn parse_wit_attributes(
     attributes: &[Attribute],
     errors: &mut Errors,
@@ -309,10 +337,20 @@ pub(crate) fn set_once<T: Parse>(
     Ok(())
 }
 
-/// The item's `///` documentation, one line per comment line.
+/// Returns the item's `///` documentation, one line per comment line.
 ///
 /// The single space that conventionally follows `///` is removed. Returns
 /// `None` when the item has no documentation text.
+///
+/// # Examples
+///
+/// ```text
+/// /// Inspect `resource`.         ->  Some("Inspect `resource`.\n\nIt must be selected.")
+/// ///
+/// /// It must be selected.
+///
+/// #[derive(Debug)] only          ->  None
+/// ```
 pub(crate) fn docs(attributes: &[Attribute]) -> Option<String> {
     let mut documentation = String::new();
     for attribute in attributes {

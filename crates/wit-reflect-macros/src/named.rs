@@ -19,6 +19,7 @@ struct NamedOptions {
 }
 
 impl NamedOptions {
+    /// Parses the arguments of `#[named(...)]`.
     fn parse(arguments: TokenStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let parser = syn::meta::parser(|meta| {
@@ -37,6 +38,13 @@ impl NamedOptions {
     }
 }
 
+/// Expands `#[named(...)]` on a type alias: the alias, followed by the
+/// registration of its name.
+///
+/// # Errors
+///
+/// Returns an error for malformed arguments, an item that is not a type alias,
+/// or an alias with parameters.
 pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<TokenStream> {
     let options = NamedOptions::parse(arguments)?;
     let alias: ItemType = syn::parse2(item.clone())?;
