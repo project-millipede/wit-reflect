@@ -195,6 +195,10 @@ These stay as they are:
   counts as a value, as an argument and in a `for` line.
 - A constructor around values: `Some`, `Ok`, `Err`, an enum variant or a tuple
   struct, such as `Escaped(name)`.
+- A schema declaration that passes `operation!(…)` to its builder, as the
+  guide writes it: `.method(operation!(Session::inspect))`.
+- `assert!(matches!(value, Pattern))` in a test. Its failure message prints
+  the pattern that did not match.
 - Fully qualified calls in generated code (section 2).
 
 A readability change keeps behaviour: the same operations run in the same

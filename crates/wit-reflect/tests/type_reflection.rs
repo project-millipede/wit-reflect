@@ -217,14 +217,22 @@ fn unnamed_instantiations_of_one_generic_type_are_rejected() -> Result<(), Box<d
     let resolution = schema.resolve();
 
     let errors = resolution.expect_err("colliding instantiations must not resolve");
-    let outcome_clash = errors.iter().find_map(|error| match error {
-        SchemaError::DuplicateName { name, origins, .. } if name == "outcome" => Some(origins),
-        _ => None,
-    });
+    let mut outcome_clash = None;
+    for error in &errors {
+        if let SchemaError::DuplicateName { name, origins, .. } = error {
+            if name == "outcome" {
+                outcome_clash = Some(origins);
+                break;
+            }
+        }
+    }
     let origins = outcome_clash.expect("the clash on `outcome` should be reported");
-    let names_instantiation = |payload: &str| origins.iter().any(|origin| origin.contains(payload));
+    let names_report = origins.iter().any(|origin| origin.contains("Report"));
+    let names_selection_state = origins
+        .iter()
+        .any(|origin| origin.contains("SelectionState"));
     assert!(
-        names_instantiation("Report") && names_instantiation("SelectionState"),
+        names_report && names_selection_state,
         "both instantiations should be named, got {origins:?}"
     );
     Ok(())
@@ -276,7 +284,9 @@ impl WitType for Directory {
     fn wit_type(graph: &mut TypeGraph) -> Type {
         graph.define::<Self>(|graph| {
             let children = <Vec<Directory> as WitType>::wit_type(graph);
-            TypeDef::record("directory", vec![Field::new("children", children)])
+            let children_field = Field::new("children", children);
+            let fields = vec![children_field];
+            TypeDef::record("directory", fields)
         })
     }
 }

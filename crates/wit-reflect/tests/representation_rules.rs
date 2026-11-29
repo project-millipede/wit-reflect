@@ -117,9 +117,14 @@ struct Image {
 impl Image {
     fn subtype_value(&self) -> MachoValue {
         let is_executable = self.file_type.into_inner() == 2;
+        let name = if is_executable {
+            Some("ARM64_ALL".to_owned())
+        } else {
+            None
+        };
         MachoValue {
             value: self.cpu_subtype.into_inner(),
-            name: is_executable.then(|| "ARM64_ALL".to_owned()),
+            name,
         }
     }
 }
@@ -416,7 +421,8 @@ interface mapped {
 /// crates. A field that silently took another form would change the contract.
 #[test]
 fn a_declared_map_represents_foreign_types_wherever_they_appear() -> Result<(), Box<dyn Error>> {
-    let mut schema = Schema::new("example:mapped@0.1.0".parse()?);
+    let package = "example:mapped@0.1.0".parse()?;
+    let mut schema = Schema::new(package);
     schema
         .interface("mapped")
         .define::<MappedImage>()
