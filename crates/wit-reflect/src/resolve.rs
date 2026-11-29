@@ -225,7 +225,7 @@ pub(crate) fn resolve(schema: &Schema) -> Result<ResolvedPackage, SchemaErrors> 
     placement.apply_names(schema.names(), &mut declaration_errors);
     check_definitions(graph, &placement, &mut declaration_errors);
     let worlds = resolve_worlds(schema.worlds(), declarations, &mut declaration_errors);
-    SchemaErrors::check(declaration_errors)?;
+    SchemaErrors::into_result(declaration_errors)?;
 
     // 2. Resolve names. A namespace is meaningful only once every type has
     //    exactly one owner, so this runs after placement succeeded.
@@ -243,7 +243,7 @@ pub(crate) fn resolve(schema: &Schema) -> Result<ResolvedPackage, SchemaErrors> 
         let interface = scope.resolve(position, declarations, externals);
         interfaces.push(interface);
     }
-    SchemaErrors::check(naming_errors)?;
+    SchemaErrors::into_result(naming_errors)?;
 
     Ok(ResolvedPackage {
         name: schema.package().clone(),

@@ -206,7 +206,7 @@ impl ResolvedPackage {
         }
 
         // 5. The text, or every problem.
-        GenerationErrors::check(renderer.errors)?;
+        GenerationErrors::into_result(renderer.errors)?;
         Ok(renderer.text)
     }
 
@@ -445,7 +445,7 @@ impl<'package> Renderer<'package> {
         let mut parameters = Vec::with_capacity(function.params.len() + 1);
         let mut arguments = Vec::with_capacity(function.params.len() + 1);
         match function.kind {
-            FunctionKind::Resource(MethodKind::Method { exclusive }) => {
+            FunctionKind::Resource(MethodKind::Borrowing { exclusive }) => {
                 parameters.push("&self".to_owned());
                 // The guard dereferences to the resource at the call.
                 let receiver = if exclusive {

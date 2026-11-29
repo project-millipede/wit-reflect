@@ -56,7 +56,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let map = item_map(input, &container, &mut errors);
     if let Some(planned_shape) = &mut shape {
         if let Some(map) = &map {
-            planned_shape.look_up_in(map);
+            planned_shape.route_through_map(map);
         }
     }
 
@@ -602,7 +602,7 @@ impl<'input> Shape<'input> {
     }
 
     /// Routes every field without a rule through `map`.
-    fn look_up_in(&mut self, map: &Path) {
+    fn route_through_map(&mut self, map: &Path) {
         let mut fields: Vec<&mut FieldPlan<'input>> = Vec::new();
         match self {
             Self::Record(record_fields) => fields.extend(record_fields),

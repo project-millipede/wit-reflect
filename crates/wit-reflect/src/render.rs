@@ -130,7 +130,7 @@ fn write_function(
 
     let name = Escaped(function.name);
     match function.kind {
-        FunctionKind::Free | FunctionKind::Resource(MethodKind::Method { .. }) => {
+        FunctionKind::Free | FunctionKind::Resource(MethodKind::Borrowing { .. }) => {
             write!(formatter, "{indent}{name}: func(")?;
         }
         FunctionKind::Resource(MethodKind::Static) => {

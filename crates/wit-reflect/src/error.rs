@@ -214,7 +214,7 @@ macro_rules! error_list {
     ($list:ident, $error:ty, $heading:literal) => {
         impl $list {
             /// Succeeds when nothing was reported; otherwise returns all reports.
-            pub(crate) fn check(errors: Vec<$error>) -> Result<(), Self> {
+            pub(crate) fn into_result(errors: Vec<$error>) -> Result<(), Self> {
                 if errors.is_empty() {
                     Ok(())
                 } else {
