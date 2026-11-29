@@ -251,17 +251,15 @@ impl<'input> Crossing<'input> {
         map: Option<&Path>,
     ) -> CrossingCode {
         let lower = quote! { #runtime::lower };
-        let field_types = match self {
-            Self::Converted => {
-                let Lowering { parts, body } = shape.lowering(container, runtime, &quote! { self });
-                return CrossingCode {
-                    passage: quote! { #lower::Converted },
-                    parts,
-                    body,
-                    identity_assembly: TokenStream::new(),
-                };
-            }
-            Self::Plain(field_types) => field_types,
+        let Self::Plain(field_types) = self else {
+            let receiver = quote! { self };
+            let Lowering { parts, body } = shape.lowering(container, runtime, &receiver);
+            return CrossingCode {
+                passage: quote! { #lower::Converted },
+                parts,
+                body,
+                identity_assembly: TokenStream::new(),
+            };
         };
 
         let whole = format_ident!("__wit_whole");
@@ -644,52 +642,7 @@ impl<'input> Shape<'input> {
                 }
             }
             Self::Transparent(field) => field.reflection(runtime),
-            Self::Enum(cases) => {
-                if let Some(cases_field) = &container.cases {
-                    let leading_fields = computed_field_definitions(container, runtime);
-                    let case_definitions = cases.iter().map(|case| case.definition(runtime));
-                    return quote! {
-                        graph.define::<Self>(|graph| {
-                            #runtime::TypeDef::record_of_cases(
-                                #name,
-                                ::std::vec![#(#leading_fields),*],
-                                #cases_field,
-                                ::std::vec![#(#case_definitions),*],
-                            ) #docs
-                        })
-                    };
-                }
-
-                let has_only_unit_cases = cases
-                    .iter()
-                    .all(|case| matches!(case.payload, CasePayload::Unit));
-                if has_only_unit_cases {
-                    let case_definitions = cases.iter().map(|case| {
-                        let case_name = &case.name;
-                        let case_docs = with_docs(&case.variant.attrs);
-                        quote! { #runtime::EnumCase::new(#case_name) #case_docs }
-                    });
-                    // No field type is reflected, so the closure's graph is unused.
-                    quote! {
-                        graph.define::<Self>(|_| {
-                            #runtime::TypeDef::enumeration(
-                                #name,
-                                ::std::vec![#(#case_definitions),*],
-                            ) #docs
-                        })
-                    }
-                } else {
-                    let case_definitions = cases.iter().map(|case| case.definition(runtime));
-                    quote! {
-                        graph.define::<Self>(|graph| {
-                            #runtime::TypeDef::variant(
-                                #name,
-                                ::std::vec![#(#case_definitions),*],
-                            ) #docs
-                        })
-                    }
-                }
-            }
+            Self::Enum(cases) => enum_reflection(cases, name, docs, container, runtime),
         }
     }
 
@@ -709,9 +662,13 @@ impl<'input> Shape<'input> {
         match self {
             Self::Record(fields) => {
                 let mut part_types = computed.types.clone();
-                part_types.extend(exported(fields).map(|field| field.parts_type(runtime)));
                 let mut part_values = computed.values.clone();
-                part_values.extend(exported(fields).map(|field| field.lowered(runtime)));
+                for field in exported_fields(fields) {
+                    let field_parts_type = field.parts_type(runtime);
+                    part_types.push(field_parts_type);
+                    let field_value = field.lowered(runtime);
+                    part_values.push(field_value);
+                }
 
                 let computations = &computed.computations;
                 let field_computations = fields.iter().filter_map(|field| field.computation(whole));
@@ -745,47 +702,141 @@ impl<'input> Shape<'input> {
                     },
                 }
             }
-            Self::Enum(cases) => {
-                let case_parts: Vec<TokenStream> =
-                    cases.iter().map(|case| case.parts_type(runtime)).collect();
-                let choice_type = case_parts.iter().rev().fold(
-                    quote! { #lower::Never },
-                    |later_cases, case_part| quote! { #lower::Either<#case_part, #later_cases> },
-                );
-                let arms = cases
-                    .iter()
-                    .enumerate()
-                    .map(|(position, case)| case.arm(position, runtime));
-                let selected_case = quote! {
-                    #lower::Cases(match #whole {
-                        #(#arms,)*
-                    })
-                };
-                if container.cases.is_none() {
-                    return Lowering {
-                        parts: quote! { #lower::Cases<#choice_type> },
-                        body: selected_case,
-                    };
-                }
-
-                // A record of the computed fields followed by the cases.
-                let mut part_types = computed.types.clone();
-                part_types.push(quote! { #lower::Cases<#choice_type> });
-                let mut part_values = computed.values.clone();
-                part_values.push(quote! { __wit_cases });
-                let computations = &computed.computations;
-                let part_list_type = nested_list(&part_types);
-                let part_list = nested_list(&part_values);
-                Lowering {
-                    parts: quote! { #lower::Fields<#part_list_type> },
-                    body: quote! {
-                        #(#computations)*
-                        let __wit_cases = #selected_case;
-                        #lower::Fields(#part_list)
-                    },
-                }
-            }
+            Self::Enum(cases) => enum_lowering(cases, &computed, container, runtime, whole),
         }
+    }
+}
+
+/// Returns the body of `wit_type` for an enum: a record of its cases when it
+/// has computed fields, an `enum` when no case carries data, a `variant`
+/// otherwise.
+fn enum_reflection(
+    cases: &[CasePlan<'_>],
+    name: &LitStr,
+    docs: &TokenStream,
+    container: &ContainerAttributes,
+    runtime: &Path,
+) -> TokenStream {
+    // 1. An enum with computed fields is a record that holds its cases.
+    if let Some(cases_field) = &container.cases {
+        let leading_fields = computed_field_definitions(container, runtime);
+        let case_definitions = variant_case_definitions(cases, runtime);
+        return quote! {
+            graph.define::<Self>(|graph| {
+                #runtime::TypeDef::record_of_cases(
+                    #name,
+                    ::std::vec![#(#leading_fields),*],
+                    #cases_field,
+                    ::std::vec![#(#case_definitions),*],
+                ) #docs
+            })
+        };
+    }
+
+    // 2. An enum whose cases carry no data is a WIT `enum`.
+    let mut has_only_unit_cases = true;
+    for case in cases {
+        if !matches!(case.payload, CasePayload::Unit) {
+            has_only_unit_cases = false;
+        }
+    }
+    if has_only_unit_cases {
+        let mut case_definitions = Vec::with_capacity(cases.len());
+        for case in cases {
+            let case_name = &case.name;
+            let case_docs = with_docs(&case.variant.attrs);
+            let case_definition = quote! { #runtime::EnumCase::new(#case_name) #case_docs };
+            case_definitions.push(case_definition);
+        }
+        // No field type is reflected, so the closure's graph is unused.
+        return quote! {
+            graph.define::<Self>(|_| {
+                #runtime::TypeDef::enumeration(
+                    #name,
+                    ::std::vec![#(#case_definitions),*],
+                ) #docs
+            })
+        };
+    }
+
+    // 3. Every other enum is a WIT `variant`.
+    let case_definitions = variant_case_definitions(cases, runtime);
+    quote! {
+        graph.define::<Self>(|graph| {
+            #runtime::TypeDef::variant(
+                #name,
+                ::std::vec![#(#case_definitions),*],
+            ) #docs
+        })
+    }
+}
+
+/// Returns the `Case::new(..)` expression of every case, in declaration order.
+fn variant_case_definitions(cases: &[CasePlan<'_>], runtime: &Path) -> Vec<TokenStream> {
+    let mut case_definitions = Vec::with_capacity(cases.len());
+    for case in cases {
+        let case_definition = case.definition(runtime);
+        case_definitions.push(case_definition);
+    }
+    case_definitions
+}
+
+/// Returns the `Parts` type and the body of `lower` for an enum: the selected
+/// case, preceded by the computed fields when the enum has any.
+fn enum_lowering(
+    cases: &[CasePlan<'_>],
+    computed: &ComputedParts,
+    container: &ContainerAttributes,
+    runtime: &Path,
+    whole: &TokenStream,
+) -> Lowering {
+    let lower = quote! { #runtime::lower };
+
+    // 1. The choice type nests one `Either` per case, built from the last
+    //    case to the first: `Either<First, Either<Second, Never>>`.
+    let mut choice_type = quote! { #lower::Never };
+    let cases_from_last = cases.iter().rev();
+    for case in cases_from_last {
+        let case_part = case.parts_type(runtime);
+        choice_type = quote! { #lower::Either<#case_part, #choice_type> };
+    }
+
+    // 2. One `match` arm per case selects its position in that choice.
+    let mut arms = Vec::with_capacity(cases.len());
+    let numbered_cases = cases.iter().enumerate();
+    for (position, case) in numbered_cases {
+        let arm = case.arm(position, runtime);
+        arms.push(arm);
+    }
+    let selected_case = quote! {
+        #lower::Cases(match #whole {
+            #(#arms,)*
+        })
+    };
+    if container.cases.is_none() {
+        return Lowering {
+            parts: quote! { #lower::Cases<#choice_type> },
+            body: selected_case,
+        };
+    }
+
+    // 3. With computed fields: a record of those fields followed by the cases.
+    let mut part_types = computed.types.clone();
+    let cases_type = quote! { #lower::Cases<#choice_type> };
+    part_types.push(cases_type);
+    let mut part_values = computed.values.clone();
+    let cases_value = quote! { __wit_cases };
+    part_values.push(cases_value);
+    let computations = &computed.computations;
+    let part_list_type = nested_list(&part_types);
+    let part_list = nested_list(&part_values);
+    Lowering {
+        parts: quote! { #lower::Fields<#part_list_type> },
+        body: quote! {
+            #(#computations)*
+            let __wit_cases = #selected_case;
+            #lower::Fields(#part_list)
+        },
     }
 }
 
@@ -821,7 +872,7 @@ impl ComputedParts {
     }
 }
 
-fn exported<'plans, 'input>(
+fn exported_fields<'plans, 'input>(
     fields: &'plans [FieldPlan<'input>],
 ) -> impl Iterator<Item = &'plans FieldPlan<'input>> {
     fields.iter().filter(|field| !field.is_skipped())
@@ -877,14 +928,15 @@ fn plan_named_fields<'input>(
 
 /// `Field::new(..)` expressions for the exported fields, in order.
 fn record_field_definitions(fields: &[FieldPlan<'_>], runtime: &Path) -> Vec<TokenStream> {
-    exported(fields)
-        .map(|field| {
-            let name = &field.name;
-            let wire_type = field.reflection(runtime);
-            let docs = with_docs(&field.field.attrs);
-            quote! { #runtime::Field::new(#name, #wire_type) #docs }
-        })
-        .collect()
+    let mut field_definitions = Vec::new();
+    for field in exported_fields(fields) {
+        let name = &field.name;
+        let wire_type = field.reflection(runtime);
+        let docs = with_docs(&field.field.attrs);
+        let field_definition = quote! { #runtime::Field::new(#name, #wire_type) #docs };
+        field_definitions.push(field_definition);
+    }
+    field_definitions
 }
 
 /// `Field::new(..)` expressions for the container's computed fields.
@@ -1219,9 +1271,11 @@ impl<'input> CasePlan<'input> {
                 }
             }
             CasePayload::Record { fields, .. } => {
-                let field_parts: Vec<TokenStream> = exported(fields)
-                    .map(|field| field.parts_type(runtime))
-                    .collect();
+                let mut field_parts = Vec::new();
+                for field in exported_fields(fields) {
+                    let field_part = field.parts_type(runtime);
+                    field_parts.push(field_part);
+                }
                 let part_list_type = nested_list(&field_parts);
                 quote! { #runtime::lower::Fields<#part_list_type> }
             }
@@ -1246,9 +1300,11 @@ impl<'input> CasePlan<'input> {
             }
             CasePayload::Record { fields, .. } => {
                 let patterns = fields.iter().map(FieldPlan::named_pattern);
-                let field_values: Vec<TokenStream> = exported(fields)
-                    .map(|field| field.lowered(runtime))
-                    .collect();
+                let mut field_values = Vec::new();
+                for field in exported_fields(fields) {
+                    let field_value = field.lowered(runtime);
+                    field_values.push(field_value);
+                }
                 let part_list = nested_list(&field_values);
                 (
                     quote! { Self::#case { #(#patterns),* } },

@@ -155,7 +155,7 @@ fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
         // parameter typed as this foreign type. A closure would have to infer
         // that type, which fails for a method call on the value.
         Some(Expr::Closure(closure)) => {
-            let parameter = parameter(closure);
+            let parameter = parameter_name(closure);
             let body = &closure.body;
             quote! {
                 fn represent(#parameter: #foreign) -> #shown {
@@ -181,7 +181,7 @@ fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
 }
 
 /// The single, untyped name a stated conversion gives its value.
-fn parameter(closure: &ExprClosure) -> Option<&Ident> {
+fn parameter_name(closure: &ExprClosure) -> Option<&Ident> {
     let mut inputs = closure.inputs.iter();
     match (inputs.next(), inputs.next()) {
         (Some(Pat::Ident(name)), None) if name.by_ref.is_none() && name.subpat.is_none() => {
@@ -197,7 +197,7 @@ fn require_plain_parameter(entry: &Entry, errors: &mut Errors) {
     let Some(Expr::Closure(closure)) = &entry.conversion else {
         return;
     };
-    if parameter(closure).is_none() {
+    if parameter_name(closure).is_none() {
         errors.report(
             &closure.inputs,
             "write the conversion as `|value| expression`, with one untyped name for the value",

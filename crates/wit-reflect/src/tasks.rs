@@ -286,16 +286,16 @@ fn function_signature(function: &FunctionSetting, schema: &Schema) -> Result<Fun
         // The unit type: the function returns nothing.
         None => Type::Tuple(Vec::new()),
         Some(type_name) => {
-            let mut types = schema.types_named(type_name);
-            match (types.pop(), types.is_empty()) {
-                (Some(only_type), true) => only_type,
-                (None, _) => {
+            let named_types = schema.types_named(type_name);
+            match named_types.as_slice() {
+                [only_type] => only_type.clone(),
+                [] => {
                     return Err(format!(
                         "function `{}` returns `{type_name}`, but no registered type has that name",
                         function.name
                     ));
                 }
-                (Some(_), false) => {
+                [_, _, ..] => {
                     return Err(format!(
                         "function `{}` returns `{type_name}`, which names more than one \
                          registered type",
