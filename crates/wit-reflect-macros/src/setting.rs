@@ -174,6 +174,11 @@ fn read_setting() -> Result<Option<String>, String> {
         Some(declared_name) => Some(declared_name),
         None => default_library_name(package),
     };
+    // A documentation test passes for the library here: Cargo builds it with
+    // the library's `CARGO_CRATE_NAME`, and a test that rustdoc compiles
+    // together with others carries no variable of its own. The path does not
+    // resolve there, so an item in a documentation test names its map with
+    // `#[wit(map = …)]`.
     let crate_name = env::var("CARGO_CRATE_NAME").ok();
     let is_library = !is_binary && crate_name == library_name;
     if is_library {
