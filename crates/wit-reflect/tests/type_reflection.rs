@@ -4,7 +4,7 @@
 //! carriers instantiated through Rust aliases, a nested `result` field, a
 //! struct-like error case and types shared between two interfaces.
 
-#![allow(dead_code, reason = "fixture types are reflected, never constructed")]
+#![expect(dead_code, reason = "fixture types are reflected, never constructed")]
 
 use std::error::Error;
 

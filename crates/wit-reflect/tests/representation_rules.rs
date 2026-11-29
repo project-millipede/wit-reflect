@@ -4,7 +4,7 @@
 //! module stands for a dependency crate: its types carry no derive and hide
 //! their fields, so only rules on the owner types can describe them.
 
-#![allow(dead_code, reason = "fixture items are reflected, never used")]
+#![expect(dead_code, reason = "fixture items are reflected, never used")]
 
 use std::error::Error;
 use std::fmt;

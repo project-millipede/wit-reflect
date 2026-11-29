@@ -21,7 +21,7 @@ use syn::{
     TraitItem, Type, parse_quote,
 };
 
-use crate::attributes::Errors;
+use crate::attributes::{Errors, parse_value};
 use crate::export::reflected_function;
 use crate::names::{companion_ident, public_path, registration, runtime_path};
 
@@ -38,6 +38,8 @@ struct ExportsOptions {
 }
 
 impl ExportsOptions {
+    /// Parses the arguments of `#[exports(...)]`: listed functions and
+    /// options.
     fn parse(arguments: TokenStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let parser = syn::meta::parser(|meta| {
@@ -49,15 +51,15 @@ impl ExportsOptions {
                 options.listed.push(function);
                 Ok(())
             } else if meta.path.is_ident("interface") {
-                let interface = meta.value()?.parse()?;
+                let interface = parse_value(&meta)?;
                 options.interface = Some(interface);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                let public_path = meta.value()?.parse()?;
+                let public_path = parse_value(&meta)?;
                 options.public_path = Some(public_path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = meta.value()?.parse()?;
+                let crate_path = parse_value(&meta)?;
                 options.crate_path = Some(crate_path);
                 Ok(())
             } else {
@@ -76,6 +78,12 @@ struct MarkedFunction<'block> {
     conditions: Vec<TokenStream>,
 }
 
+/// Expands `#[exports(...)]` on an `impl` block or on a trait.
+///
+/// # Errors
+///
+/// Returns the combined errors of the arguments and of the item; any other
+/// item is an error.
 pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<TokenStream> {
     let options = ExportsOptions::parse(arguments)?;
     let runtime = runtime_path(options.crate_path.as_ref());
@@ -89,14 +97,29 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     }
 }
 
-/// The functions of a resource: those of an inherent `impl` block.
+/// Expands `exports` on an inherent `impl` block: the functions of a resource.
+///
+/// # Steps
+///
+/// 1. Give each listed function the `#[export]` mark, so listed and marked
+///    functions are reflected by the same code.
+/// 2. Reject what no resource can export from: an `interface` option, a trait
+///    implementation and a generic block.
+/// 3. Find the resource's name and every marked function with the `cfg`
+///    predicates it is compiled under.
+/// 4. Stop with every error collected so far.
+/// 5. Emit the block and one registration that exports each marked function
+///    under its predicates.
 fn expand_block(
     options: &ExportsOptions,
     mut block: ItemImpl,
     runtime: &Path,
 ) -> syn::Result<TokenStream> {
     let mut errors = Errors::default();
+    // 1. Listed functions become marked ones.
     mark_listed_functions(&mut block, options, runtime, &mut errors);
+
+    // 2. What no resource can export from.
     if let Some(interface) = &options.interface {
         errors.report(
             interface,
@@ -117,6 +140,7 @@ fn expand_block(
             "a generic `impl` block has no single resource to export from",
         );
     }
+    // 3. The resource and its marked functions.
     let resource = resource_ident(&block.self_ty, &mut errors);
     let marked_functions = marked_functions(&block, &mut errors);
     if marked_functions.is_empty() {
@@ -126,6 +150,7 @@ fn expand_block(
              or mark them with `#[export]`",
         );
     }
+    // 4. Every error of the block at once.
     errors.finish()?;
     let Some(resource) = resource else {
         // `resource_ident` reports an error whenever it yields no name.
@@ -135,8 +160,10 @@ fn expand_block(
         ));
     };
 
+    // 5. One registration for every marked function.
     let resource_type = &block.self_ty;
-    let declarations = marked_functions.iter().map(|function| {
+    let mut declarations = Vec::with_capacity(marked_functions.len());
+    for function in &marked_functions {
         let companion = companion_ident(function.ident);
         let rust_path = public_path(options.public_path.as_ref(), resource, Some(function.ident));
         let conditions = &function.conditions;
@@ -145,13 +172,14 @@ fn expand_block(
         } else {
             quote! { #[cfg(all(#(#conditions),*))] }
         };
-        quote! {
+        let declaration = quote! {
             #condition
             schema.resource_method::<#resource_type>(
                 #runtime::Operation::new(<#resource_type>::#companion, #rust_path),
             );
-        }
-    });
+        };
+        declarations.push(declaration);
+    }
     let registration = registration(runtime, &quote! { #(#declarations)* });
     Ok(quote! {
         #block
@@ -160,17 +188,27 @@ fn expand_block(
     })
 }
 
-/// The functions a component crate implements: those of a trait.
+/// Expands `exports` on a trait: the functions a component crate implements.
 ///
 /// The owner crate declares the functions and the component crate implements
 /// the trait for the `Component` type of its generated forwarding file. Each
 /// listed function is exported from `interface` and called through the trait.
+///
+/// # Steps
+///
+/// 1. Require an interface and at least one listed function, and reject a
+///    generic trait.
+/// 2. For each listed function, find it in the trait, reject a receiver and
+///    reflect its signature into a companion.
+/// 3. Emit the trait, the companions and one registration, inside an anonymous
+///    constant so the companions add no names to the crate.
 fn expand_trait(
     options: &ExportsOptions,
     declaration: &ItemTrait,
     runtime: &Path,
 ) -> syn::Result<TokenStream> {
     let mut errors = Errors::default();
+    // 1. The trait as a whole.
     if options.interface.is_none() {
         errors.report(
             &declaration.ident,
@@ -191,6 +229,7 @@ fn expand_trait(
         );
     }
 
+    // 2. Each listed function.
     let interface = options.interface.as_ref();
     let trait_path = public_path(options.public_path.as_ref(), &declaration.ident, None);
     let mut companions = Vec::new();
@@ -230,6 +269,7 @@ fn expand_trait(
     }
     errors.finish()?;
 
+    // 3. The trait, its companions and the registration.
     let registration = registration(runtime, &quote! { #(#declarations)* });
     Ok(quote! {
         #declaration
@@ -242,7 +282,7 @@ fn expand_trait(
     })
 }
 
-/// Give every function the attribute lists the `#[export]` mark.
+/// Gives every function the attribute lists the `#[export]` mark.
 ///
 /// From here on a listed function is handled like one marked by hand: the
 /// mark reflects its signature and reports a signature that cannot be
@@ -281,7 +321,7 @@ fn mark_listed_functions(
     }
 }
 
-/// The name of the type the block implements, when it is a plain path.
+/// Returns the name of the type the block implements, when it is a plain path.
 fn resource_ident<'block>(self_type: &'block Type, errors: &mut Errors) -> Option<&'block Ident> {
     let plain_segment = match self_type {
         Type::Path(type_path) if type_path.qself.is_none() => type_path
@@ -303,6 +343,8 @@ fn resource_ident<'block>(self_type: &'block Type, errors: &mut Errors) -> Optio
     }
 }
 
+/// Returns the functions of `block` that carry the `#[export]` mark, in the
+/// order they are written.
 fn marked_functions<'block>(
     block: &'block ItemImpl,
     errors: &mut Errors,
@@ -323,7 +365,8 @@ fn marked_functions<'block>(
     marked_functions
 }
 
-/// The `cfg` predicates of a marked function, or `None` if it is not marked.
+/// Returns the `cfg` predicates of a marked function, or `None` if it is not
+/// marked.
 ///
 /// An attribute on the block receives the functions' attributes as written,
 /// so `#[cfg_attr(predicate, export)]` is recognized here together with its
@@ -348,13 +391,15 @@ fn export_conditions(function: &ImplItemFn, errors: &mut Errors) -> Option<Vec<T
     is_marked.then_some(conditions)
 }
 
+/// Returns whether `path` names the `export` attribute, under any prefix.
 fn names_export(path: &Path) -> bool {
     path.segments
         .last()
         .is_some_and(|segment| segment.ident == "export")
 }
 
-/// The predicate and the mark of `#[cfg_attr(predicate, …, export, …)]`.
+/// Returns the predicate and the mark of
+/// `#[cfg_attr(predicate, …, export, …)]`.
 fn export_in_cfg_attr(attribute: &Attribute) -> Option<(TokenStream, Meta)> {
     if !attribute.path().is_ident("cfg_attr") {
         return None;
@@ -368,9 +413,12 @@ fn export_in_cfg_attr(attribute: &Attribute) -> Option<(TokenStream, Meta)> {
     Some((predicate.to_token_stream(), export))
 }
 
-/// A function without `self` belongs to the resource only as a `static`
-/// function or a `constructor`. Unmarked, `#[export]` reflects it as a free
-/// function, which no resource can export.
+/// Reports a function without `self` whose mark states neither `static` nor
+/// `constructor`.
+///
+/// Such a function belongs to the resource only as a `static` function or a
+/// `constructor`. Unmarked, `#[export]` reflects it as a free function, which
+/// no resource can export.
 fn require_resource_function(function: &ImplItemFn, export: &Meta, errors: &mut Errors) {
     if function.sig.receiver().is_some() {
         return;

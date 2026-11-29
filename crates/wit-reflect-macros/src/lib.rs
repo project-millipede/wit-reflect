@@ -26,10 +26,7 @@ use proc_macro::TokenStream;
 pub fn derive_wit_type(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     let expansion = derive::expand(&input);
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        Err(error) => error.into_compile_error().into(),
-    }
+    emit(expansion)
 }
 
 /// Derives `wit_reflect::WitType` and `wit_reflect::Resource` for a type
@@ -38,10 +35,7 @@ pub fn derive_wit_type(input: TokenStream) -> TokenStream {
 pub fn derive_wit_resource(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     let expansion = resource::expand(&input);
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        Err(error) => error.into_compile_error().into(),
-    }
+    emit(expansion)
 }
 
 /// Derives `wit_reflect::lower::FromParts` for a generated binding type. See
@@ -58,14 +52,7 @@ pub fn derive_from_parts(input: TokenStream) -> TokenStream {
 pub fn export(arguments: TokenStream, item: TokenStream) -> TokenStream {
     let item = proc_macro2::TokenStream::from(item);
     let expansion = export::expand(arguments.into(), &item);
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        // Keep the function itself, so the only errors are the reported ones.
-        Err(error) => {
-            let compile_error = error.into_compile_error();
-            quote::quote! { #item #compile_error }.into()
-        }
-    }
+    emit_keeping_item(&item, expansion)
 }
 
 /// Registers the exported functions of an `impl` block or of a trait. See the
@@ -74,14 +61,7 @@ pub fn export(arguments: TokenStream, item: TokenStream) -> TokenStream {
 pub fn exports(arguments: TokenStream, item: TokenStream) -> TokenStream {
     let item = proc_macro2::TokenStream::from(item);
     let expansion = exports::expand(arguments.into(), &item);
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        // Keep the block itself, so the only errors are the reported ones.
-        Err(error) => {
-            let compile_error = error.into_compile_error();
-            quote::quote! { #item #compile_error }.into()
-        }
-    }
+    emit_keeping_item(&item, expansion)
 }
 
 /// Registers the name of the type a type alias stands for. See the re-export
@@ -90,14 +70,7 @@ pub fn exports(arguments: TokenStream, item: TokenStream) -> TokenStream {
 pub fn named(arguments: TokenStream, item: TokenStream) -> TokenStream {
     let item = proc_macro2::TokenStream::from(item);
     let expansion = named::expand(arguments.into(), &item);
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        // Keep the alias itself, so the only errors are the reported ones.
-        Err(error) => {
-            let compile_error = error.into_compile_error();
-            quote::quote! { #item #compile_error }.into()
-        }
-    }
+    emit_keeping_item(&item, expansion)
 }
 
 /// Declares a crate's map of foreign representations. See the re-export in
@@ -105,10 +78,7 @@ pub fn named(arguments: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn representations(input: TokenStream) -> TokenStream {
     let expansion = representations::expand(input.into());
-    match expansion {
-        Ok(tokens) => tokens.into(),
-        Err(error) => error.into_compile_error().into(),
-    }
+    emit(expansion)
 }
 
 /// Refers to the reflected signature of a function marked with `#[export]`.
@@ -116,8 +86,29 @@ pub fn representations(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn operation(input: TokenStream) -> TokenStream {
     let expansion = operation::expand(input.into());
+    emit(expansion)
+}
+
+/// Hands an expansion to the compiler. An error becomes `compile_error!`
+/// invocations at the offending tokens.
+fn emit(expansion: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
     match expansion {
         Ok(tokens) => tokens.into(),
         Err(error) => error.into_compile_error().into(),
+    }
+}
+
+/// Hands an attribute's expansion to the compiler. On an error the annotated
+/// item is kept next to it, so the only errors are the reported ones.
+fn emit_keeping_item(
+    item: &proc_macro2::TokenStream,
+    expansion: syn::Result<proc_macro2::TokenStream>,
+) -> TokenStream {
+    match expansion {
+        Ok(tokens) => tokens.into(),
+        Err(error) => {
+            let compile_error = error.into_compile_error();
+            quote::quote! { #item #compile_error }.into()
+        }
     }
 }

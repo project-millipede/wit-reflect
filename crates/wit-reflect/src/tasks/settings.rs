@@ -56,7 +56,7 @@ pub enum SettingsError {
     },
 }
 
-/// One line per problem, so a generator's output lists them all.
+/// Returns the problems one per line, so a generator's output lists them all.
 fn listed(problems: &[String]) -> String {
     let mut listing = String::new();
     for problem in problems {
@@ -104,51 +104,77 @@ pub(super) struct FunctionSetting {
 }
 
 impl Settings {
-    /// Read the settings of the manifest at `manifest`.
+    /// Reads the settings of the manifest at `manifest`.
     ///
     /// Output paths are resolved against the manifest's directory.
     pub(super) fn read(manifest: &Path) -> Result<Self, SettingsError> {
-        let manifest_text = fs::read_to_string(manifest).map_err(|source| SettingsError::Read {
-            manifest: manifest.to_owned(),
-            source,
-        })?;
-        let manifest_table: Table =
-            manifest_text
-                .parse()
-                .map_err(|source| SettingsError::Syntax {
+        let read_result = fs::read_to_string(manifest);
+        let manifest_text = match read_result {
+            Ok(manifest_text) => manifest_text,
+            Err(source) => {
+                return Err(SettingsError::Read {
                     manifest: manifest.to_owned(),
                     source,
-                })?;
-        let settings_table = manifest_table
-            .get("package")
-            .and_then(|package| package.get("metadata"))
-            .and_then(|metadata| metadata.get("wit-reflect"))
-            .and_then(Value::as_table)
-            .ok_or_else(|| SettingsError::Missing {
+                });
+            }
+        };
+        let parse_result = manifest_text.parse::<Table>();
+        let manifest_table = match parse_result {
+            Ok(manifest_table) => manifest_table,
+            Err(source) => {
+                return Err(SettingsError::Syntax {
+                    manifest: manifest.to_owned(),
+                    source,
+                });
+            }
+        };
+        let settings_table = take_settings_table(manifest_table);
+        let Some(settings_table) = settings_table else {
+            return Err(SettingsError::Missing {
                 manifest: manifest.to_owned(),
-            })?;
+            });
+        };
 
         let directory = manifest.parent().unwrap_or(Path::new(""));
-        Self::parse(settings_table, directory).map_err(|problems| SettingsError::Invalid {
-            manifest: manifest.to_owned(),
-            problems,
-        })
+        let parse_result = Self::parse(settings_table, directory);
+        match parse_result {
+            Ok(settings) => Ok(settings),
+            Err(problems) => Err(SettingsError::Invalid {
+                manifest: manifest.to_owned(),
+                problems,
+            }),
+        }
     }
 
-    fn parse(table: &Table, directory: &Path) -> Result<Self, Vec<String>> {
+    /// Parses the settings table; output paths are resolved against
+    /// `directory`.
+    ///
+    /// # Steps
+    ///
+    /// 1. Read the top-level keys. A wrong or missing key is a problem, and an
+    ///    unknown key is one too.
+    /// 2. Parse the `exports` and `function` entries.
+    /// 3. Return the settings, or every problem found.
+    fn parse(table: Table, directory: &Path) -> Result<Self, Vec<String>> {
         let mut problems = Vec::new();
+        // 1. The top-level keys.
         let mut entries = Entries::of(table, "the settings", &mut problems);
 
-        let package = entries.required_string("package").and_then(|text| {
-            let parse_result = text.parse::<PackageName>();
-            match parse_result {
-                Ok(package) => Some(package),
-                Err(error) => {
-                    entries.report(format!("`package` is not a package name: {error}"));
-                    None
+        let package_text = entries.required_string("package");
+        let package = match package_text {
+            Some(package_text) => {
+                let parse_result = package_text.parse::<PackageName>();
+                match parse_result {
+                    Ok(package) => Some(package),
+                    Err(error) => {
+                        let problem = format!("`package` is not a package name: {error}");
+                        entries.report(problem);
+                        None
+                    }
                 }
             }
-        });
+            None => None,
+        };
         let world = entries.required_string("world");
         let imports = entries.strings("imports");
         let export_values = entries.array("exports");
@@ -160,20 +186,31 @@ impl Settings {
         entries.string("representations");
         entries.finish();
 
+        // 2. The entries.
         let exports = parse_exports(export_values, &mut problems);
         let functions = parse_functions(function_values, &mut problems);
+
+        // 3. The settings, or every problem.
         match (package, world) {
             (Some(package), Some(world)) if problems.is_empty() => {
-                let default_wit = format!("wit/{world}.wit");
+                let wit = match wit {
+                    Some(wit) => wit,
+                    None => format!("wit/{world}.wit"),
+                };
+                let bindings = bindings.as_deref().unwrap_or("src/bindings.rs");
+                let forwarding = forwarding.as_deref().unwrap_or("src/forwarding.rs");
+                let wit_path = directory.join(wit);
+                let bindings_path = directory.join(bindings);
+                let forwarding_path = directory.join(forwarding);
                 Ok(Self {
                     package,
-                    world: world.to_owned(),
+                    world,
                     imports,
                     exports,
                     functions,
-                    wit: directory.join(wit.unwrap_or(&default_wit)),
-                    bindings: directory.join(bindings.unwrap_or("src/bindings.rs")),
-                    forwarding: directory.join(forwarding.unwrap_or("src/forwarding.rs")),
+                    wit: wit_path,
+                    bindings: bindings_path,
+                    forwarding: forwarding_path,
                 })
             }
             _ => Err(problems),
@@ -181,14 +218,15 @@ impl Settings {
     }
 }
 
-/// An export is an interface name, or a table that also gives the export's
-/// own name.
-fn parse_exports(values: &[Value], problems: &mut Vec<String>) -> Vec<Export> {
+/// Parses the `exports` entries: each is an interface name, or a table that
+/// also gives the export's own name.
+fn parse_exports(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Export> {
     let mut exports = Vec::with_capacity(values.len());
-    for (position, value) in values.iter().enumerate() {
+    let numbered_values = values.into_iter().enumerate();
+    for (position, value) in numbered_values {
         match value {
             Value::String(interface) => exports.push(Export {
-                interface: interface.clone(),
+                interface,
                 name: None,
             }),
             Value::Table(table) => {
@@ -198,10 +236,7 @@ fn parse_exports(values: &[Value], problems: &mut Vec<String>) -> Vec<Export> {
                 let name = entries.string("name");
                 entries.finish();
                 if let Some(interface) = interface {
-                    exports.push(Export {
-                        interface: interface.to_owned(),
-                        name: name.map(str::to_owned),
-                    });
+                    exports.push(Export { interface, name });
                 }
             }
             _ => problems.push(format!(
@@ -214,9 +249,12 @@ fn parse_exports(values: &[Value], problems: &mut Vec<String>) -> Vec<Export> {
     exports
 }
 
-fn parse_functions(values: &[Value], problems: &mut Vec<String>) -> Vec<FunctionSetting> {
+/// Parses the `[[function]]` entries: tables with `interface`, `name` and
+/// `path`, and optionally `returns` and `docs`.
+fn parse_functions(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<FunctionSetting> {
     let mut functions = Vec::with_capacity(values.len());
-    for (position, value) in values.iter().enumerate() {
+    let numbered_values = values.into_iter().enumerate();
+    for (position, value) in numbered_values {
         let subject = format!("`[[function]]` entry {}", position + 1);
         let Value::Table(table) = value else {
             problems.push(format!("{subject} must be a table"));
@@ -229,110 +267,138 @@ fn parse_functions(values: &[Value], problems: &mut Vec<String>) -> Vec<Function
         let returns = entries.string("returns");
         let docs = entries.string("docs");
         entries.finish();
-        if let (Some(interface), Some(name), Some(path)) = (interface, name, path) {
-            functions.push(FunctionSetting {
-                interface: interface.to_owned(),
-                name: name.to_owned(),
-                returns: returns.map(str::to_owned),
-                path: path.to_owned(),
-                docs: docs.map(str::to_owned),
-            });
-        }
+        // An entry without one of its required keys is left out; the missing
+        // key is already among the problems.
+        let Some(interface) = interface else {
+            continue;
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        let Some(path) = path else {
+            continue;
+        };
+        functions.push(FunctionSetting {
+            interface,
+            name,
+            returns,
+            path,
+            docs,
+        });
     }
     functions
 }
 
+/// Returns the `[package.metadata.wit-reflect]` table of a manifest, if it has
+/// one.
+///
+/// Each table is taken out of the one that holds it, so nothing is copied.
+fn take_settings_table(mut manifest_table: Table) -> Option<Table> {
+    let package = manifest_table.remove("package")?;
+    let mut package_table = into_table(package)?;
+    let metadata = package_table.remove("metadata")?;
+    let mut metadata_table = into_table(metadata)?;
+    let settings = metadata_table.remove("wit-reflect")?;
+    into_table(settings)
+}
+
+/// Returns the table `value` holds, if it is one.
+fn into_table(value: Value) -> Option<Table> {
+    match value {
+        Value::Table(table) => Some(table),
+        _ => None,
+    }
+}
+
 /// One table while its keys are read.
 ///
-/// It remembers which keys were asked for, so [`Entries::finish`] can report
+/// Each key is taken out of the table when it is read, so its value is moved
+/// rather than copied, and the keys that remain for [`Entries::finish`] are
 /// the ones nothing understands, such as a misspelled key.
-struct Entries<'table, 'problems> {
-    table: &'table Table,
+struct Entries<'problems> {
+    table: Table,
     /// How a message names the table.
     subject: &'problems str,
-    read_keys: Vec<&'static str>,
     problems: &'problems mut Vec<String>,
 }
 
-impl<'table, 'problems> Entries<'table, 'problems> {
-    fn of(
-        table: &'table Table,
-        subject: &'problems str,
-        problems: &'problems mut Vec<String>,
-    ) -> Self {
+impl<'problems> Entries<'problems> {
+    /// Creates the reader of `table`, which messages call `subject`.
+    fn of(table: Table, subject: &'problems str, problems: &'problems mut Vec<String>) -> Self {
         Self {
             table,
             subject,
-            read_keys: Vec::new(),
             problems,
         }
     }
 
+    /// Adds `problem` to the problems of the settings.
     fn report(&mut self, problem: String) {
         self.problems.push(problem);
     }
 
-    fn value(&mut self, key: &'static str) -> Option<&'table Value> {
-        self.read_keys.push(key);
-        self.table.get(key)
-    }
-
-    /// The string at `key`, if the key is present.
-    fn string(&mut self, key: &'static str) -> Option<&'table str> {
-        let value = self.value(key)?;
-        let text = value.as_str();
-        if text.is_none() {
-            self.report(format!("`{key}` in {} must be a string", self.subject));
+    /// Returns the string at `key`, if the key is present.
+    fn string(&mut self, key: &str) -> Option<String> {
+        let value = self.table.remove(key)?;
+        match value {
+            Value::String(text) => Some(text),
+            _ => {
+                let problem = format!("`{key}` in {} must be a string", self.subject);
+                self.report(problem);
+                None
+            }
         }
-        text
     }
 
-    fn required_string(&mut self, key: &'static str) -> Option<&'table str> {
+    /// Returns the string at `key`; a missing key is a problem.
+    fn required_string(&mut self, key: &str) -> Option<String> {
         if !self.table.contains_key(key) {
-            self.read_keys.push(key);
             self.report(format!("`{key}` is missing in {}", self.subject));
             return None;
         }
         self.string(key)
     }
 
-    /// The array at `key`. A missing key is an empty array.
-    fn array(&mut self, key: &'static str) -> &'table [Value] {
-        let Some(value) = self.value(key) else {
-            return &[];
-        };
-        match value.as_array() {
-            Some(values) => values,
-            None => {
-                self.report(format!("`{key}` in {} must be an array", self.subject));
-                &[]
+    /// Returns the array at `key`. A missing key is an empty array.
+    fn array(&mut self, key: &str) -> Vec<Value> {
+        let value = self.table.remove(key);
+        match value {
+            None => Vec::new(),
+            Some(Value::Array(values)) => values,
+            Some(_) => {
+                let problem = format!("`{key}` in {} must be an array", self.subject);
+                self.report(problem);
+                Vec::new()
             }
         }
     }
 
-    /// The strings of the array at `key`.
-    fn strings(&mut self, key: &'static str) -> Vec<String> {
+    /// Returns the strings of the array at `key`.
+    fn strings(&mut self, key: &str) -> Vec<String> {
         let mut strings = Vec::new();
-        for (position, value) in self.array(key).iter().enumerate() {
-            match value.as_str() {
-                Some(text) => strings.push(text.to_owned()),
-                None => self.report(format!(
-                    "entry {} of `{key}` in {} must be a string",
-                    position + 1,
-                    self.subject
-                )),
+        let values = self.array(key);
+        let numbered_values = values.into_iter().enumerate();
+        for (position, value) in numbered_values {
+            match value {
+                Value::String(text) => strings.push(text),
+                _ => {
+                    let problem = format!(
+                        "entry {} of `{key}` in {} must be a string",
+                        position + 1,
+                        self.subject
+                    );
+                    self.report(problem);
+                }
             }
         }
         strings
     }
 
-    /// Report every key of the table that was never asked for.
+    /// Reports every key of the table that was never asked for.
     fn finish(self) {
         for key in self.table.keys() {
-            if !self.read_keys.contains(&key.as_str()) {
-                self.problems
-                    .push(format!("`{key}` in {} is not a known key", self.subject));
-            }
+            let problem = format!("`{key}` in {} is not a known key", self.subject);
+            self.problems.push(problem);
         }
     }
 }

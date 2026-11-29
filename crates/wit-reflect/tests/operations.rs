@@ -4,7 +4,7 @@
 //! whose methods live in two `impl` blocks, a free factory returning the
 //! session, an error type owned by a pinned dependency and a world.
 
-#![allow(dead_code, reason = "fixture items are reflected, never called")]
+#![expect(dead_code, reason = "fixture items are reflected, never called")]
 
 use std::error::Error;
 

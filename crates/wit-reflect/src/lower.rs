@@ -37,7 +37,7 @@ pub trait Lower {
     /// parts. Parts contain no binding types.
     type Parts;
 
-    /// Hand the value over, taking it apart by its representation rules unless
+    /// Hands the value over, taking it apart by its representation rules unless
     /// it crosses unchanged.
     fn lower(self) -> Self::Parts;
 }
@@ -58,7 +58,7 @@ pub trait Passage: sealed::Sealed {
     /// `Whole` when unchanged, `Taken` when converted.
     type Crossing<Whole, Taken>;
 
-    /// Return `whole` itself, or the parts `take_apart` produces from it.
+    /// Returns `whole` itself, or the parts `take_apart` produces from it.
     fn cross<Whole, Taken>(
         whole: Whole,
         take_apart: impl FnOnce(Whole) -> Taken,
@@ -118,7 +118,9 @@ pub enum Unchanged {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Converted {}
 
+/// Keeps [`Passage`] closed: its two implementations are the only answers.
 mod sealed {
+    /// Implemented by exactly the types that implement [`Passage`](super::Passage).
     pub trait Sealed {}
     impl Sealed for super::Unchanged {}
     impl Sealed for super::Converted {}
@@ -160,7 +162,7 @@ impl Passage for Converted {
             forwarding files, then rebuild"
 )]
 pub trait FromParts<Parts>: Sized {
-    /// Build the value from parts in declaration order.
+    /// Builds the value from parts in declaration order.
     fn from_parts(parts: Parts) -> Self;
 }
 
@@ -185,11 +187,23 @@ pub enum Either<This, Next> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Never {}
 
-/// Lower `source` and assemble the binding value from its parts.
+/// Lowers `source` and assembles the binding value from its parts.
 ///
 /// Generated forwarding calls this once per result. Going through one function
 /// with explicit bounds makes the compiler name the exact field whose
 /// conversion is missing, instead of only the outermost binding type.
+///
+/// # Examples
+///
+/// Standard containers of wire types cross unchanged and assemble into
+/// themselves:
+///
+/// ```
+/// use wit_reflect::lower::assemble;
+///
+/// let binding: Vec<Option<u8>> = assemble(vec![Some(1_u8), None]);
+/// assert_eq!(binding, [Some(1), None]);
+/// ```
 pub fn assemble<Source, Binding>(source: Source) -> Binding
 where
     Source: Lower,
@@ -267,7 +281,7 @@ platform_sized!(usize, isize);
 // is, without visiting the elements.
 impl<T: Lower> Lower for Vec<T> {
     type Passage = T::Passage;
-    type Parts = <T::Passage as Passage>::Crossing<Vec<T>, Vec<T::Parts>>;
+    type Parts = <T::Passage as Passage>::Crossing<Self, Vec<T::Parts>>;
 
     fn lower(self) -> Self::Parts {
         <T::Passage as Passage>::cross(self, |list| list.into_iter().map(Lower::lower).collect())
@@ -282,7 +296,7 @@ impl<Parts, Binding: FromParts<Parts>> FromParts<Vec<Parts>> for Vec<Binding> {
 
 impl<T: Lower> Lower for Option<T> {
     type Passage = T::Passage;
-    type Parts = <T::Passage as Passage>::Crossing<Option<T>, Option<T::Parts>>;
+    type Parts = <T::Passage as Passage>::Crossing<Self, Option<T::Parts>>;
 
     fn lower(self) -> Self::Parts {
         <T::Passage as Passage>::cross(self, |value| value.map(Lower::lower))
@@ -297,7 +311,7 @@ impl<Parts, Binding: FromParts<Parts>> FromParts<Option<Parts>> for Option<Bindi
 
 impl<T: Lower, E: Lower> Lower for Result<T, E> {
     type Passage = <T::Passage as Passage>::And<E::Passage>;
-    type Parts = <Self::Passage as Passage>::Crossing<Result<T, E>, Result<T::Parts, E::Parts>>;
+    type Parts = <Self::Passage as Passage>::Crossing<Self, Result<T::Parts, E::Parts>>;
 
     fn lower(self) -> Self::Parts {
         <Self::Passage as Passage>::cross(self, |result| {
@@ -345,7 +359,7 @@ macro_rules! tuple {
 
             fn lower(self) -> Self::Parts {
                 <Self::Passage as Passage>::cross(self, |tuple| {
-                    #[allow(non_snake_case, reason = "bindings are named after their type parameters")]
+                    #[expect(non_snake_case, reason = "bindings are named after their type parameters")]
                     let ($($element,)+) = tuple;
                     ($($element.lower(),)+)
                 })
@@ -354,7 +368,7 @@ macro_rules! tuple {
 
         impl<$($parts, $binding: FromParts<$parts>),+> FromParts<($($parts,)+)> for ($($binding,)+) {
             fn from_parts(parts: ($($parts,)+)) -> Self {
-                #[allow(non_snake_case, reason = "bindings are named after their type parameters")]
+                #[expect(non_snake_case, reason = "bindings are named after their type parameters")]
                 let ($($parts,)+) = parts;
                 ($($binding::from_parts($parts),)+)
             }

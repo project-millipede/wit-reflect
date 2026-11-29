@@ -62,12 +62,13 @@ use std::process::ExitCode;
 use crate::error::SchemaErrors;
 use crate::forwarding::ForwardingErrors;
 use crate::function::Function;
+use crate::package_name::PackageName;
 use crate::registry::NothingRegistered;
 use crate::schema::Schema;
 use crate::types::Type;
 
 pub use settings::SettingsError;
-use settings::{FunctionSetting, Settings};
+use settings::{Export, FunctionSetting, Settings};
 
 /// Why the contract files could not be generated or are not current.
 #[derive(Debug, thiserror::Error)]
@@ -103,7 +104,7 @@ pub enum TaskError {
     /// Committed files differ from what the declarations generate.
     #[error(
         "generated contract files are stale: {}; review the change, then regenerate them",
-        .paths.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+        listed_paths(.paths)
     )]
     Stale {
         /// The files that differ or are missing.
@@ -111,7 +112,7 @@ pub enum TaskError {
     },
 }
 
-/// Rewrite the contract files of the component crate whose manifest is at
+/// Rewrites the contract files of the component crate whose manifest is at
 /// `manifest`.
 ///
 /// Returns the files whose contents changed. A file that is already current
@@ -128,15 +129,23 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
             continue;
         }
         if let Some(directory) = file.path.parent() {
-            fs::create_dir_all(directory).map_err(|source| file.error("write", source))?;
+            let created = fs::create_dir_all(directory);
+            if let Err(source) = created {
+                let error = file.error("write", source);
+                return Err(error);
+            }
         }
-        fs::write(&file.path, &file.contents).map_err(|source| file.error("write", source))?;
+        let written = fs::write(&file.path, &file.contents);
+        if let Err(source) = written {
+            let error = file.error("write", source);
+            return Err(error);
+        }
         written_paths.push(file.path);
     }
     Ok(written_paths)
 }
 
-/// Check that the contract files of the component crate whose manifest is at
+/// Checks that the contract files of the component crate whose manifest is at
 /// `manifest` are what the declarations generate. Nothing is written.
 ///
 /// A check never repairs: a stale file means a Rust declaration or a setting
@@ -160,7 +169,7 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     }
 }
 
-/// Run [`generate`], or [`check`] if the program was started with `--check`,
+/// Runs [`generate`], or [`check`] if the program was started with `--check`,
 /// and report the outcome on the standard streams.
 ///
 /// This is the whole body of a generator program's `main`.
@@ -168,17 +177,28 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
 pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let outcome = match arguments.as_slice() {
-        [] => generate(manifest).map(|written_paths| {
-            for path in &written_paths {
-                println!("wrote {}", path.display());
+        [] => {
+            let generated = generate(manifest);
+            match generated {
+                Ok(written_paths) => {
+                    for path in &written_paths {
+                        println!("wrote {}", path.display());
+                    }
+                    if written_paths.is_empty() {
+                        println!("generated contract files are current");
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error),
             }
-            if written_paths.is_empty() {
+        }
+        [flag] if flag == "--check" => {
+            let checked = check(manifest);
+            if checked.is_ok() {
                 println!("generated contract files are current");
             }
-        }),
-        [flag] if flag == "--check" => check(manifest).map(|()| {
-            println!("generated contract files are current");
-        }),
+            checked
+        }
         _ => {
             eprintln!("usage: [--check]");
             return ExitCode::from(2);
@@ -193,6 +213,16 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     }
 }
 
+/// Returns `paths` separated by `, `, as a message names them.
+fn listed_paths(paths: &[PathBuf]) -> String {
+    let mut names = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path.display().to_string();
+        names.push(name);
+    }
+    names.join(", ")
+}
+
 /// One generated file: where it belongs and what it must contain.
 struct GeneratedFile {
     path: PathBuf,
@@ -200,7 +230,7 @@ struct GeneratedFile {
 }
 
 impl GeneratedFile {
-    /// Whether the file on disk already holds the generated contents. A
+    /// Returns whether the file on disk already holds the generated contents. A
     /// missing file is not current.
     fn is_current(&self) -> Result<bool, TaskError> {
         let read_result = fs::read_to_string(&self.path);
@@ -211,6 +241,7 @@ impl GeneratedFile {
         }
     }
 
+    /// Returns the error for a failed `action` on this file.
     fn error(&self, action: &'static str, source: io::Error) -> TaskError {
         TaskError::File {
             action,
@@ -220,43 +251,68 @@ impl GeneratedFile {
     }
 }
 
-/// The WIT package, the bindings file and the forwarding file, in that order.
+/// Returns the generated files: the WIT package, the bindings file and the
+/// forwarding file, in that order.
+///
+/// # Steps
+///
+/// 1. Read the settings from the manifest.
+/// 2. Declare the contract: the registered items, the stated functions and the
+///    world.
+/// 3. Resolve it, and render the three files from the one resolved package.
 fn generated_files(manifest: &Path) -> Result<Vec<GeneratedFile>, TaskError> {
+    // 1. The settings, taken apart so that each part is moved to where it is
+    //    used.
     let settings = Settings::read(manifest)?;
-    let schema = declared_schema(&settings, manifest)?;
-    let package = schema.resolve()?;
-    let bindings = package.bindings(&settings.world)?;
-    let forwarding = package.forwarding(&settings.world)?;
+    let Settings {
+        package,
+        world,
+        imports,
+        exports,
+        functions,
+        wit,
+        bindings,
+        forwarding,
+    } = settings;
+    // 2. The contract.
+    let mut schema = registered_schema(package, functions, manifest)?;
+    declare_world(&mut schema, &world, &imports, &exports);
+
+    // 3. The files.
+    let resolved = schema.resolve()?;
+    let wit_text = resolved.to_string();
+    let bindings_text = resolved.bindings(&world)?;
+    let forwarding_text = resolved.forwarding(&world)?;
     Ok(vec![
         GeneratedFile {
-            path: settings.wit,
-            contents: package.to_string(),
+            path: wit,
+            contents: wit_text,
         },
         GeneratedFile {
-            path: settings.bindings,
-            contents: bindings,
+            path: bindings,
+            contents: bindings_text,
         },
         GeneratedFile {
-            path: settings.forwarding,
-            contents: forwarding,
+            path: forwarding,
+            contents: forwarding_text,
         },
     ])
 }
 
-/// The registered declarations, completed with the settings.
-fn declared_schema(settings: &Settings, manifest: &Path) -> Result<Schema, TaskError> {
-    let mut schema = Schema::from_registry(settings.package.clone())?;
+/// Returns the schema of the registered declarations, completed with the
+/// functions the settings state.
+fn registered_schema(
+    package: PackageName,
+    functions: Vec<FunctionSetting>,
+    manifest: &Path,
+) -> Result<Schema, TaskError> {
+    let mut schema = Schema::from_registry(package)?;
 
     let mut problems = Vec::new();
-    for function in &settings.functions {
-        match function_signature(function, &schema) {
-            Ok(signature) => {
-                // The model holds paths as `&'static str`, because every other
-                // one is a literal of the declaring crate. Settings are read
-                // once by a generator program, so these strings are leaked.
-                let rust_path: &'static str = String::leak(function.path.clone());
-                schema.declare_function(&function.interface, signature, rust_path);
-            }
+    for function in functions {
+        let result_type = result_type(&function, &schema);
+        match result_type {
+            Ok(result_type) => declare_stated_function(&mut schema, function, result_type),
             Err(problem) => problems.push(problem),
         }
     }
@@ -266,51 +322,67 @@ fn declared_schema(settings: &Settings, manifest: &Path) -> Result<Schema, TaskE
             problems,
         }));
     }
+    Ok(schema)
+}
 
-    let mut world = schema.world(&settings.world);
-    for import in &settings.imports {
+/// Returns the type a `function` entry `returns`, or what is wrong with the
+/// entry.
+fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, String> {
+    let Some(type_name) = &function.returns else {
+        // The unit type: the function returns nothing.
+        return Ok(Type::Tuple(Vec::new()));
+    };
+    let named_types = schema.types_named(type_name);
+    let type_count = named_types.len();
+    let mut remaining_types = named_types.into_iter();
+    let first_type = remaining_types.next();
+    match (first_type, type_count) {
+        (Some(only_type), 1) => Ok(only_type),
+        (None, _) => Err(format!(
+            "function `{}` returns `{type_name}`, but no registered type has that name",
+            function.name
+        )),
+        (Some(_), _) => Err(format!(
+            "function `{}` returns `{type_name}`, which names more than one registered type",
+            function.name
+        )),
+    }
+}
+
+/// Exports the function a `function` entry states, with the result
+/// `result_type`.
+///
+/// The model holds names and paths as `&'static str`, because every other one
+/// is a literal of the declaring crate. Settings are read once by a generator
+/// program, so the entry's strings are leaked, without a copy.
+fn declare_stated_function(schema: &mut Schema, function: FunctionSetting, result_type: Type) {
+    let FunctionSetting {
+        interface,
+        name,
+        path,
+        docs,
+        ..
+    } = function;
+    let name: &'static str = String::leak(name);
+    let mut signature = Function::new(name, Vec::new(), result_type);
+    if let Some(docs) = docs {
+        let docs: &'static str = String::leak(docs);
+        signature = signature.with_docs(docs);
+    }
+    let rust_path: &'static str = String::leak(path);
+    schema.declare_function(&interface, signature, rust_path);
+}
+
+/// Adds the world the settings describe, with its imports and exports.
+fn declare_world(schema: &mut Schema, world_name: &str, imports: &[String], exports: &[Export]) {
+    let mut world = schema.world(world_name);
+    for import in imports {
         world.import(import);
     }
-    for export in &settings.exports {
+    for export in exports {
         match &export.name {
             Some(name) => world.export_as(name, &export.interface),
             None => world.export(&export.interface),
         };
     }
-    Ok(schema)
-}
-
-/// The signature a `function` entry states, or what is wrong with the entry.
-fn function_signature(function: &FunctionSetting, schema: &Schema) -> Result<Function, String> {
-    let result = match &function.returns {
-        // The unit type: the function returns nothing.
-        None => Type::Tuple(Vec::new()),
-        Some(type_name) => {
-            let mut types = schema.types_named(type_name);
-            match (types.pop(), types.is_empty()) {
-                (Some(only_type), true) => only_type,
-                (None, _) => {
-                    return Err(format!(
-                        "function `{}` returns `{type_name}`, but no registered type has that name",
-                        function.name
-                    ));
-                }
-                (Some(_), false) => {
-                    return Err(format!(
-                        "function `{}` returns `{type_name}`, which names more than one \
-                         registered type",
-                        function.name
-                    ));
-                }
-            }
-        }
-    };
-
-    // Leaked for the reason given in `declared_schema`.
-    let name: &'static str = String::leak(function.name.clone());
-    let signature = Function::new(name, Vec::new(), result);
-    Ok(match &function.docs {
-        Some(docs) => signature.with_docs(String::leak(docs.clone())),
-        None => signature,
-    })
 }

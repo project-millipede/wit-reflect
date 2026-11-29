@@ -9,20 +9,31 @@ use std::cell::{Ref, RefCell, RefMut};
 /// access with a runtime borrow check. A component instance runs one call at a
 /// time, so a borrow conflict means a method was re-entered while it was still
 /// running.
+///
+/// # Examples
+///
+/// ```
+/// use wit_reflect::component::ResourceCell;
+///
+/// let cell = ResourceCell::new(Vec::<u32>::new());
+/// cell.borrow_mut().push(7); // a `&mut self` method
+/// assert_eq!(*cell.borrow(), [7]); // a `&self` method
+/// ```
 #[derive(Debug)]
 pub struct ResourceCell<T> {
     value: RefCell<T>,
 }
 
 impl<T> ResourceCell<T> {
-    /// Wrap the value a constructor or factory produced.
+    /// Wraps the value a constructor or factory produced.
+    #[must_use]
     pub fn new(value: T) -> Self {
         Self {
             value: RefCell::new(value),
         }
     }
 
-    /// Borrow the resource for a `&self` method.
+    /// Borrows the resource for a `&self` method.
     ///
     /// # Panics
     ///
@@ -31,7 +42,7 @@ impl<T> ResourceCell<T> {
         self.value.borrow()
     }
 
-    /// Borrow the resource for a `&mut self` method.
+    /// Borrows the resource for a `&mut self` method.
     ///
     /// # Panics
     ///

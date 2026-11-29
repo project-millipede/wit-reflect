@@ -13,7 +13,7 @@ use syn::{
     ReturnType, Safety, Signature, Type,
 };
 
-use crate::attributes::Errors;
+use crate::attributes::{Errors, parse_once, parse_value};
 use crate::names::{
     companion_ident, kebab_name, public_path, registration, runtime_path, with_docs,
 };
@@ -31,13 +31,17 @@ struct ExportOptions {
     crate_path: Option<Path>,
 }
 
+/// How a function without `self` belongs to its resource.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Association {
+    /// `#[export(static)]`: a WIT `static func`.
     Static,
+    /// `#[export(constructor)]`: the WIT `constructor`.
     Constructor,
 }
 
 impl ExportOptions {
+    /// Parses the arguments of `#[export(...)]`.
     fn parse(arguments: TokenStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let parser = syn::meta::parser(|meta| options.parse_entry(&meta));
@@ -45,26 +49,18 @@ impl ExportOptions {
         Ok(options)
     }
 
+    /// Parses one argument of `#[export(...)]` into `self`.
     fn parse_entry(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
         if meta.path.is_ident("name") {
-            if self.name.is_some() {
-                return Err(meta.error("`name` is given more than once"));
-            }
-            let name = meta.value()?.parse()?;
+            let name = parse_once(self.name.is_some(), meta)?;
             self.name = Some(name);
             Ok(())
         } else if meta.path.is_ident("interface") {
-            if self.interface.is_some() {
-                return Err(meta.error("`interface` is given more than once"));
-            }
-            let interface = meta.value()?.parse()?;
+            let interface = parse_once(self.interface.is_some(), meta)?;
             self.interface = Some(interface);
             Ok(())
         } else if meta.path.is_ident("path") {
-            if self.public_path.is_some() {
-                return Err(meta.error("`path` is given more than once"));
-            }
-            let public_path = meta.value()?.parse()?;
+            let public_path = parse_once(self.public_path.is_some(), meta)?;
             self.public_path = Some(public_path);
             Ok(())
         } else if meta.path.is_ident("static") {
@@ -72,7 +68,7 @@ impl ExportOptions {
         } else if meta.path.is_ident("constructor") {
             self.associate(Association::Constructor, meta)
         } else if meta.path.is_ident("crate") {
-            let crate_path = meta.value()?.parse()?;
+            let crate_path = parse_value(meta)?;
             self.crate_path = Some(crate_path);
             Ok(())
         } else {
@@ -81,6 +77,7 @@ impl ExportOptions {
         }
     }
 
+    /// Records `static` or `constructor`; only one of them may be given.
     fn associate(
         &mut self,
         association: Association,
@@ -103,30 +100,53 @@ enum Export {
         /// Whether the receiver is `&mut self`.
         exclusive: bool,
     },
+    /// A WIT `static func` of the resource.
     Static,
+    /// The resource's WIT `constructor`.
     Constructor,
 }
 
+/// Expands `#[export(...)]` on a function or method.
+///
+/// # Steps
+///
+/// 1. Parse the arguments and the function.
+/// 2. Check the signature: qualifiers, receiver, parameters and result. Every
+///    problem is collected before any is reported.
+/// 3. Build the hidden companion that reflects the signature, typed by how the
+///    function is exported.
+/// 4. Register the function when it names its interface.
+///
+/// # Errors
+///
+/// Returns the combined errors of every part of the signature that cannot be
+/// exported.
 pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<TokenStream> {
+    // 1. Arguments and function.
     let options = ExportOptions::parse(arguments)?;
     let function: ImplItemFn = syn::parse2(item.clone())?;
     let signature = &function.sig;
     let runtime = runtime_path(options.crate_path.as_ref());
 
+    // 2. The signature.
     let mut errors = Errors::default();
     reject_unsupported_qualifiers(signature, &mut errors);
     let export = classify(signature, &options, &mut errors);
-    if let (Some(interface), false) = (&options.interface, matches!(export, Export::Free)) {
-        errors.report(
-            interface,
-            "`interface` applies to a free function; a resource's functions are \
-             exported from the resource's interface",
-        );
+    let is_free_function = matches!(export, Export::Free);
+    if let Some(interface) = &options.interface {
+        if !is_free_function {
+            errors.report(
+                interface,
+                "`interface` applies to a free function; a resource's functions are \
+                 exported from the resource's interface",
+            );
+        }
     }
     let params = reflect_params(signature, &runtime, &mut errors);
     let result = reflect_result(signature, &runtime, &mut errors);
     errors.finish()?;
 
+    // 3. The companion.
     let name = kebab_name(&signature.ident, options.name.as_ref());
     let docs = with_docs(&function.attrs);
     let reflected_function = quote! {
@@ -154,6 +174,7 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
 
     let visibility = &function.vis;
     let companion = companion_ident(&signature.ident);
+    // 4. The registration.
     let registration = match &options.interface {
         Some(interface) => {
             let rust_path = public_path(options.public_path.as_ref(), &signature.ident, None);
@@ -184,6 +205,8 @@ pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<
     })
 }
 
+/// Reports `async`, `unsafe`, a variadic parameter and type or const
+/// parameters: none of them has a WIT signature.
 fn reject_unsupported_qualifiers(signature: &Signature, errors: &mut Errors) {
     if let Some(asyncness) = &signature.asyncness {
         errors.report(asyncness, "exporting an `async fn` is not supported yet");
@@ -206,6 +229,10 @@ fn reject_unsupported_qualifiers(signature: &Signature, errors: &mut Errors) {
     }
 }
 
+/// Decides how the function is exported from its receiver and the options.
+///
+/// A receiver must be `&self` or `&mut self`; `static` and `constructor` apply
+/// only to a function without one.
 fn classify(signature: &Signature, options: &ExportOptions, errors: &mut Errors) -> Export {
     match (signature.receiver(), &options.association) {
         (Some(receiver), association) => {
@@ -234,7 +261,7 @@ fn classify(signature: &Signature, options: &ExportOptions, errors: &mut Errors)
     }
 }
 
-/// `Param::new(..)` expressions for the parameters after the receiver.
+/// Returns `Param::new(..)` expressions for the parameters after the receiver.
 fn reflect_params(signature: &Signature, runtime: &Path, errors: &mut Errors) -> Vec<TokenStream> {
     let mut params = Vec::new();
     for argument in &signature.inputs {
@@ -253,7 +280,8 @@ fn reflect_params(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
             );
             continue;
         }
-        let param = match &*parameter.ty {
+        let parameter_type: &Type = &parameter.ty;
+        let param = match parameter_type {
             Type::Reference(reference) => {
                 if let Some(mutability) = &reference.mutability {
                     errors.report(
@@ -285,14 +313,18 @@ fn reflect_params(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
     params
 }
 
-/// `usize` or `isize` as written, by value or behind a reference.
+/// Returns the `usize` or `isize` that `parameter_type` names, by value or
+/// behind a reference.
 ///
 /// A result of that type is widened without loss. An argument would have to be
 /// narrowed, which can fail, so it is rejected where it is declared. An alias
 /// is not visible here and fails later, when the component crate compiles.
 fn platform_sized_integer(parameter_type: &Type) -> Option<&Type> {
     let written = match parameter_type {
-        Type::Reference(reference) => &*reference.elem,
+        Type::Reference(reference) => {
+            let referent: &Type = &reference.elem;
+            referent
+        }
         owned_type => owned_type,
     };
     let Type::Path(type_path) = written else {
@@ -302,9 +334,10 @@ fn platform_sized_integer(parameter_type: &Type) -> Option<&Type> {
     is_platform_sized.then_some(written)
 }
 
-/// The WIT name of a parameter bound to a plain identifier.
+/// Returns the WIT name of a parameter bound to a plain identifier.
 fn parameter_name(parameter: &PatType, errors: &mut Errors) -> Option<LitStr> {
-    match &*parameter.pat {
+    let written_pattern: &Pat = &parameter.pat;
+    match written_pattern {
         Pat::Ident(binding) if binding.subpat.is_none() => {
             let name = kebab_name(&binding.ident, None);
             Some(name)
@@ -319,12 +352,14 @@ fn parameter_name(parameter: &PatType, errors: &mut Errors) -> Option<LitStr> {
     }
 }
 
-/// The expression reflecting the return type. No return type reflects `()`.
+/// Returns the expression reflecting the return type. No return type reflects
+/// `()`.
 fn reflect_result(signature: &Signature, runtime: &Path, errors: &mut Errors) -> TokenStream {
     let ReturnType::Type(_, result_type) = &signature.output else {
         return quote! { <() as #runtime::WitType>::wit_type(graph) };
     };
-    match &**result_type {
+    let result_type: &Type = result_type;
+    match result_type {
         Type::Reference(reference) => {
             errors.report(
                 reference,
@@ -340,8 +375,8 @@ fn reflect_result(signature: &Signature, runtime: &Path, errors: &mut Errors) ->
     }
 }
 
-/// The expression that reflects a function without a receiver: its WIT name,
-/// parameters, result and documentation.
+/// Returns the expression that reflects a function without a receiver: its WIT
+/// name, parameters, result and documentation.
 ///
 /// A signature that cannot be exported is reported at the function.
 pub(crate) fn reflected_function(

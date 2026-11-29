@@ -8,6 +8,7 @@ use quote::quote;
 use syn::parse::Parser;
 use syn::{ItemType, LitStr, Path};
 
+use crate::attributes::{parse_once, parse_value};
 use crate::names::{kebab_name, registration, runtime_path};
 
 /// `#[named(...)]` arguments.
@@ -18,18 +19,16 @@ struct NamedOptions {
 }
 
 impl NamedOptions {
+    /// Parses the arguments of `#[named(...)]`.
     fn parse(arguments: TokenStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let parser = syn::meta::parser(|meta| {
             if meta.path.is_ident("name") {
-                if options.name.is_some() {
-                    return Err(meta.error("`name` is given more than once"));
-                }
-                let name = meta.value()?.parse()?;
+                let name = parse_once(options.name.is_some(), &meta)?;
                 options.name = Some(name);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = meta.value()?.parse()?;
+                let crate_path = parse_value(&meta)?;
                 options.crate_path = Some(crate_path);
                 Ok(())
             } else {
@@ -41,6 +40,13 @@ impl NamedOptions {
     }
 }
 
+/// Expands `#[named(...)]` on a type alias: the alias, followed by the
+/// registration of its name.
+///
+/// # Errors
+///
+/// Returns an error for malformed arguments, an item that is not a type alias,
+/// or an alias with parameters.
 pub(crate) fn expand(arguments: TokenStream, item: &TokenStream) -> syn::Result<TokenStream> {
     let options = NamedOptions::parse(arguments)?;
     let alias: ItemType = syn::parse2(item.clone())?;

@@ -18,6 +18,7 @@ pub struct TypeKey {
 }
 
 impl TypeKey {
+    /// Creates the key of the Rust type `T`.
     pub(crate) fn of<T: ?Sized + 'static>() -> Self {
         Self {
             id: TypeId::of::<T>(),
@@ -25,7 +26,8 @@ impl TypeKey {
         }
     }
 
-    /// The Rust type's name with its generic arguments, for diagnostics.
+    /// Returns the Rust type's name with its generic arguments, for
+    /// diagnostics.
     ///
     /// The exact text comes from [`std::any::type_name`] and is not a stable
     /// identifier.
@@ -105,19 +107,19 @@ pub enum Type {
 }
 
 impl Type {
-    /// `list<element>`
+    /// Returns the type `list<element>`.
     #[must_use]
     pub fn list(element: Type) -> Self {
         Self::List(Box::new(element))
     }
 
-    /// `option<value>`
+    /// Returns the type `option<value>`.
     #[must_use]
     pub fn option(value: Type) -> Self {
         Self::Option(Box::new(value))
     }
 
-    /// `result<ok, err>`
+    /// Returns the type `result<ok, err>`.
     #[must_use]
     pub fn result(ok: Type, err: Type) -> Self {
         Self::Result {
@@ -126,7 +128,7 @@ impl Type {
         }
     }
 
-    /// This type as seen through a Rust reference.
+    /// Returns this type as seen through a Rust reference.
     ///
     /// A borrowed resource becomes `borrow<R>`. Data is lowered by value, so
     /// every other type is unchanged.
@@ -138,11 +140,12 @@ impl Type {
         }
     }
 
+    /// Returns whether this is the empty tuple, Rust's unit type.
     pub(crate) fn is_unit(&self) -> bool {
         matches!(self, Self::Tuple(elements) if elements.is_empty())
     }
 
-    /// The definition this type names directly, if it is a named type.
+    /// Returns the definition this type names directly, if it is a named type.
     pub(crate) fn definition_key(&self) -> Option<TypeKey> {
         match self {
             Self::Named(key) | Self::Own(key) => Some(*key),
@@ -161,10 +164,14 @@ pub struct TypeDef {
     kind: TypeDefKind,
 }
 
+/// What a named definition declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TypeDefKind {
+    /// A `record` and its fields in declaration order.
     Record(Vec<Field>),
+    /// A `variant` and its cases.
     Variant(Vec<Case>),
+    /// An `enum` of payload-free cases.
     Enum(Vec<EnumCase>),
     /// Functions are attached by the schema that exports the resource.
     Resource,
@@ -181,25 +188,26 @@ pub(crate) enum TypeDefKind {
 }
 
 impl TypeDef {
-    /// A `record` with the given default name and fields in declaration order.
+    /// Creates a `record` with the given default name and fields in declaration
+    /// order.
     #[must_use]
     pub fn record(name: &'static str, fields: Vec<Field>) -> Self {
         Self::new(name, TypeDefKind::Record(fields))
     }
 
-    /// A `variant` whose cases may carry payloads.
+    /// Creates a `variant` whose cases may carry payloads.
     #[must_use]
     pub fn variant(name: &'static str, cases: Vec<Case>) -> Self {
         Self::new(name, TypeDefKind::Variant(cases))
     }
 
-    /// An `enum` of payload-free cases.
+    /// Creates an `enum` of payload-free cases.
     #[must_use]
     pub fn enumeration(name: &'static str, cases: Vec<EnumCase>) -> Self {
         Self::new(name, TypeDefKind::Enum(cases))
     }
 
-    /// An enum exported as a record of `fields` and its cases.
+    /// Creates an enum exported as a record of `fields` and its cases.
     ///
     /// Use it when an enum's contract includes a value computed from the whole
     /// enum, such as its `Display` message. The cases are defined as a variant
@@ -222,12 +230,14 @@ impl TypeDef {
         )
     }
 
-    /// A `resource`. The schema that declares it lists its methods.
+    /// Creates a `resource`. The schema that declares it lists its methods.
     #[must_use]
     pub fn resource(name: &'static str) -> Self {
         Self::new(name, TypeDefKind::Resource)
     }
 
+    /// Creates a definition of `kind`, without documentation, that is
+    /// converted when it crosses.
     fn new(name: &'static str, kind: TypeDefKind) -> Self {
         Self {
             name,
@@ -237,14 +247,14 @@ impl TypeDef {
         }
     }
 
-    /// Attach documentation, rendered as WIT `///` comments.
+    /// Attaches documentation, rendered as WIT `///` comments.
     #[must_use]
     pub fn with_docs(mut self, docs: &'static str) -> Self {
         self.docs = Some(docs);
         self
     }
 
-    /// State whether the binding uses the owner type itself.
+    /// States whether the binding uses the owner type itself.
     ///
     /// `owner_path` is the Rust path at which a component crate names the
     /// type, such as `owner::Selection`. With a path, generated bindings map
@@ -256,18 +266,23 @@ impl TypeDef {
         self
     }
 
+    /// Returns the default WIT name, before resolution applies a declared one.
     pub(crate) fn name(&self) -> &'static str {
         self.name
     }
 
+    /// Returns where a component crate names the owner type, if it crosses
+    /// unchanged.
     pub(crate) fn owner_path(&self) -> Option<&'static str> {
         self.owner_path
     }
 
+    /// Returns the documentation rendered as WIT `///` comments.
     pub(crate) fn docs(&self) -> Option<&'static str> {
         self.docs
     }
 
+    /// Returns what the definition declares.
     pub(crate) fn kind(&self) -> &TypeDefKind {
         &self.kind
     }
@@ -282,7 +297,7 @@ pub struct Field {
 }
 
 impl Field {
-    /// A field with its WIT name and type.
+    /// Creates a field with its WIT name and type.
     #[must_use]
     pub fn new(name: &'static str, ty: Type) -> Self {
         Self {
@@ -292,7 +307,7 @@ impl Field {
         }
     }
 
-    /// Attach documentation, rendered as WIT `///` comments.
+    /// Attaches documentation, rendered as WIT `///` comments.
     #[must_use]
     pub fn with_docs(mut self, docs: &'static str) -> Self {
         self.docs = Some(docs);
@@ -309,7 +324,7 @@ pub struct Case {
 }
 
 impl Case {
-    /// A case with its WIT name and payload.
+    /// Creates a case with its WIT name and payload.
     #[must_use]
     pub fn new(name: &'static str, payload: Payload) -> Self {
         Self {
@@ -319,7 +334,7 @@ impl Case {
         }
     }
 
-    /// Attach documentation, rendered as WIT `///` comments.
+    /// Attaches documentation, rendered as WIT `///` comments.
     #[must_use]
     pub fn with_docs(mut self, docs: &'static str) -> Self {
         self.docs = Some(docs);
@@ -356,13 +371,13 @@ pub struct EnumCase {
 }
 
 impl EnumCase {
-    /// A case with its WIT name.
+    /// Creates a case with its WIT name.
     #[must_use]
     pub fn new(name: &'static str) -> Self {
         Self { name, docs: None }
     }
 
-    /// Attach documentation, rendered as WIT `///` comments.
+    /// Attaches documentation, rendered as WIT `///` comments.
     #[must_use]
     pub fn with_docs(mut self, docs: &'static str) -> Self {
         self.docs = Some(docs);

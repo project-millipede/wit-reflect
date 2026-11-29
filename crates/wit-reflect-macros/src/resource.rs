@@ -8,6 +8,15 @@ use crate::attributes::{ContainerAttributes, Errors};
 use crate::derive::{interface_registration, reject_lifetimes, with_bounds};
 use crate::names::{kebab_name, runtime_path, with_docs};
 
+/// Expands `#[derive(WitResource)]`: `WitType` and `Resource` for the type, and
+/// its registration when it names an interface.
+///
+/// The fields are not reflected; a resource crosses as a handle.
+///
+/// # Errors
+///
+/// Returns the combined errors of unsupported attributes and lifetime
+/// parameters.
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let mut errors = Errors::default();
 

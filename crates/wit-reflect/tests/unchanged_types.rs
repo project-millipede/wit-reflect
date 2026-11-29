@@ -5,8 +5,7 @@
 //! therefore not always a compile error: an enum with explicit discriminants
 //! would be lowered to another case.
 
-#![allow(dead_code, reason = "fixture items are reflected, never used")]
-#![allow(
+#![expect(
     missing_docs,
     reason = "fixture items are public because only a public type can cross unchanged"
 )]

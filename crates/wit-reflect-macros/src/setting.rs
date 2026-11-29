@@ -13,7 +13,7 @@
 use proc_macro2::TokenStream;
 use syn::Path;
 
-/// The map the expanding crate's manifest names, if this crate is the
+/// Returns the map the expanding crate's manifest names, if this crate is the
 /// package's library.
 ///
 /// Other targets of the package (binaries, examples, integration tests) are
@@ -31,21 +31,32 @@ pub(crate) fn crate_map() -> Result<Option<Path>, String> {
     // is read once.
     static SETTING: OnceLock<Result<Option<String>, String>> = OnceLock::new();
 
-    let setting = SETTING.get_or_init(read_setting).clone()?;
-    let Some(written_path) = setting else {
-        return Ok(None);
+    // The cached setting is borrowed. Only an error message is copied, because
+    // the caller owns the error it gets.
+    let setting = SETTING.get_or_init(read_setting);
+    let written_path = match setting {
+        Ok(Some(written_path)) => written_path,
+        Ok(None) => return Ok(None),
+        Err(message) => return Err(message.clone()),
     };
-    let map = syn::parse_str::<Path>(&written_path).map_err(|error| {
-        format!(
+    let parsed_path = syn::parse_str::<Path>(written_path);
+    match parsed_path {
+        Ok(map) => Ok(Some(map)),
+        Err(error) => Err(format!(
             "`representations = \"{written_path}\"` in `Cargo.toml` is not a path to the \
              crate's map: {error}"
-        )
-    })?;
-    Ok(Some(map))
+        )),
+    }
 }
 
+/// Returns no map: without the `representations` feature no crate has a map
+/// setting.
+///
+/// # Errors
+///
+/// Never fails; the signature matches the one with the feature.
 #[cfg(not(feature = "representations"))]
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "the signature is the same with and without the feature"
 )]
@@ -53,7 +64,26 @@ pub(crate) fn crate_map() -> Result<Option<Path>, String> {
     Ok(None)
 }
 
-/// An item that makes the compiler record the manifest as an input.
+/// Returns the name that `[lib] name = "…"` gives the library, if the manifest
+/// states one.
+#[cfg(feature = "representations")]
+fn declared_library_name(manifest: &toml::Table) -> Option<String> {
+    let library = manifest.get("lib")?;
+    let name = library.get("name")?;
+    let name = name.as_str()?;
+    Some(name.to_owned())
+}
+
+/// Returns the library name Cargo derives from the package's name, in which
+/// `-` becomes `_`.
+#[cfg(feature = "representations")]
+fn default_library_name(package: &toml::Value) -> Option<String> {
+    let name = package.get("name")?;
+    let name = name.as_str()?;
+    Some(name.replace('-', "_"))
+}
+
+/// Returns an item that makes the compiler record the manifest as an input.
 ///
 /// Cargo does not rebuild a crate when only the metadata in its manifest
 /// changes. With this item a changed setting is expanded again.
@@ -66,36 +96,71 @@ pub(crate) fn tracked_manifest() -> TokenStream {
     }
 }
 
+/// Returns nothing: without the `representations` feature the manifest is not
+/// an input of the expansion.
 #[cfg(not(feature = "representations"))]
 pub(crate) fn tracked_manifest() -> TokenStream {
     TokenStream::new()
 }
 
-/// The setting as written, or `None` if the manifest has none or this crate
-/// is not the package's library.
+/// Returns the setting as written, or `None` if the manifest has none or this
+/// crate is not the package's library.
+///
+/// # Steps
+///
+/// 1. Find the manifest through `CARGO_MANIFEST_DIR`; without it the crate was
+///    not built by Cargo and has no setting.
+/// 2. Read and parse the manifest.
+/// 3. Look up `package.metadata.wit-reflect.representations`, which must be a
+///    string.
+/// 4. Return it only while the package's library is being compiled, because
+///    `crate::…` names something else in its other targets.
+///
+/// # Errors
+///
+/// Returns a message if the manifest cannot be read or parsed, or the setting
+/// is not a string.
 #[cfg(feature = "representations")]
 fn read_setting() -> Result<Option<String>, String> {
     use std::env;
 
     use toml::{Table, Value};
 
+    // 1. The manifest.
     let Ok(directory) = env::var("CARGO_MANIFEST_DIR") else {
         // Not built by Cargo: there is no manifest to read.
         return Ok(None);
     };
+    // 2. Its contents.
     let manifest_path = format!("{directory}/Cargo.toml");
-    let manifest_text = std::fs::read_to_string(&manifest_path)
-        .map_err(|error| format!("cannot read {manifest_path}: {error}"))?;
-    let manifest: Table = manifest_text
-        .parse()
-        .map_err(|error| format!("{manifest_path} is not valid TOML: {error}"))?;
+    let read_result = std::fs::read_to_string(&manifest_path);
+    let manifest_text = match read_result {
+        Ok(manifest_text) => manifest_text,
+        Err(error) => {
+            let message = format!("cannot read {manifest_path}: {error}");
+            return Err(message);
+        }
+    };
+    let parse_result = manifest_text.parse::<Table>();
+    let manifest = match parse_result {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            let message = format!("{manifest_path} is not valid TOML: {error}");
+            return Err(message);
+        }
+    };
 
-    let package = manifest.get("package");
-    let setting = package
-        .and_then(|package| package.get("metadata"))
-        .and_then(|metadata| metadata.get("wit-reflect"))
-        .and_then(|settings| settings.get("representations"));
-    let Some(setting) = setting else {
+    // 3. The setting.
+    let Some(package) = manifest.get("package") else {
+        return Ok(None);
+    };
+    let Some(metadata) = package.get("metadata") else {
+        return Ok(None);
+    };
+    let Some(settings) = metadata.get("wit-reflect") else {
+        return Ok(None);
+    };
+    let Some(setting) = settings.get("representations") else {
         return Ok(None);
     };
     let Value::String(written_path) = setting else {
@@ -105,18 +170,19 @@ fn read_setting() -> Result<Option<String>, String> {
         ));
     };
 
-    // A binary is compiled with `CARGO_BIN_NAME`, also when it shares the
-    // library's name.
+    // 4. Only the library sees it. A binary is compiled with
+    // `CARGO_BIN_NAME`, also when it shares the library's name.
     let is_binary = env::var_os("CARGO_BIN_NAME").is_some();
-    let library_name = manifest
-        .get("lib")
-        .and_then(|library| library.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            let package_name = package?.get("name")?.as_str()?;
-            Some(package_name.replace('-', "_"))
-        });
-    let is_library = !is_binary && env::var("CARGO_CRATE_NAME").ok() == library_name;
-    Ok(is_library.then(|| written_path.clone()))
+    let declared_name = declared_library_name(&manifest);
+    let library_name = match declared_name {
+        Some(declared_name) => Some(declared_name),
+        None => default_library_name(package),
+    };
+    let crate_name = env::var("CARGO_CRATE_NAME").ok();
+    let is_library = !is_binary && crate_name == library_name;
+    if is_library {
+        Ok(Some(written_path.clone()))
+    } else {
+        Ok(None)
+    }
 }

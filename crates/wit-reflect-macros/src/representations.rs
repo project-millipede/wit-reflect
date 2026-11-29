@@ -19,6 +19,7 @@ use syn::{Attribute, Expr, ExprClosure, Ident, Pat, Token, Type, Visibility, bra
 
 use crate::attributes::Errors;
 
+/// The custom keyword of the map's grammar.
 mod keyword {
     syn::custom_keyword!(with);
 }
@@ -97,9 +98,25 @@ impl Parse for Entry {
     }
 }
 
+/// Expands `representations!`: the map's unit struct and one `Represents`
+/// implementation for each foreign type of each entry.
+///
+/// # Steps
+///
+/// 1. Parse the declaration.
+/// 2. Check every entry: its paths start with its group's name, and a closure
+///    conversion names its value with one untyped identifier.
+/// 3. Emit the unit struct and the implementations.
+///
+/// # Errors
+///
+/// Returns a parse error, or the combined errors of every misplaced entry and
+/// malformed conversion.
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    // 1. The declaration.
     let declaration: Declaration = syn::parse2(input)?;
 
+    // 2. Every entry.
     let mut errors = Errors::default();
     for group in &declaration.groups {
         for entry in &group.entries {
@@ -111,21 +128,22 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     }
     errors.finish()?;
 
+    // 3. The map and its implementations.
     let Declaration {
         attributes,
         visibility,
         name,
         groups,
     } = &declaration;
-    let implementations = groups
-        .iter()
-        .flat_map(|group| &group.entries)
-        .flat_map(|entry| {
-            entry
-                .foreign
-                .iter()
-                .map(move |foreign| implementation(name, foreign, entry))
-        });
+    let mut implementations = Vec::new();
+    for group in groups {
+        for entry in &group.entries {
+            for foreign in &entry.foreign {
+                let implementation = implementation(name, foreign, entry);
+                implementations.push(implementation);
+            }
+        }
+    }
     Ok(quote! {
         #(#attributes)*
         #[derive(Clone, Copy, Debug)]
@@ -135,7 +153,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
-/// `impl Represents<Foreign> for Map`, for one foreign type of an entry.
+/// Returns `impl Represents<Foreign> for Map`, for one foreign type of an
+/// entry.
 fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
     let shown = &entry.shown;
     let represent = match &entry.conversion {
@@ -155,7 +174,7 @@ fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
         // parameter typed as this foreign type. A closure would have to infer
         // that type, which fails for a method call on the value.
         Some(Expr::Closure(closure)) => {
-            let parameter = parameter(closure);
+            let parameter = parameter_name(closure);
             let body = &closure.body;
             quote! {
                 fn represent(#parameter: #foreign) -> #shown {
@@ -180,8 +199,8 @@ fn implementation(map: &Ident, foreign: &Type, entry: &Entry) -> TokenStream {
     }
 }
 
-/// The single, untyped name a stated conversion gives its value.
-fn parameter(closure: &ExprClosure) -> Option<&Ident> {
+/// Returns the single, untyped name a stated conversion gives its value.
+fn parameter_name(closure: &ExprClosure) -> Option<&Ident> {
     let mut inputs = closure.inputs.iter();
     match (inputs.next(), inputs.next()) {
         (Some(Pat::Ident(name)), None) if name.by_ref.is_none() && name.subpat.is_none() => {
@@ -191,13 +210,16 @@ fn parameter(closure: &ExprClosure) -> Option<&Ident> {
     }
 }
 
-/// A conversion written as a closure names its value and nothing else. The
-/// value takes each foreign type of the entry, so it has no type of its own.
+/// Reports a closure conversion that does not name its value with one untyped
+/// identifier.
+///
+/// The value takes each foreign type of the entry, so it has no type of its
+/// own.
 fn require_plain_parameter(entry: &Entry, errors: &mut Errors) {
     let Some(Expr::Closure(closure)) = &entry.conversion else {
         return;
     };
-    if parameter(closure).is_none() {
+    if parameter_name(closure).is_none() {
         errors.report(
             &closure.inputs,
             "write the conversion as `|value| expression`, with one untyped name for the value",
@@ -205,9 +227,10 @@ fn require_plain_parameter(entry: &Entry, errors: &mut Errors) {
     }
 }
 
-/// An entry stands in the group of the crate its types come from: each path
-/// begins with the group's name. The groups are only as useful as they are
-/// true, so a misplaced entry is an error.
+/// Reports a foreign type whose path does not begin with its group's name.
+///
+/// An entry stands in the group of the crate its types come from. The groups
+/// are only as useful as they are true, so a misplaced entry is an error.
 fn require_source(foreign: &Type, source: &Ident, errors: &mut Errors) {
     let first_segment = match foreign {
         Type::Path(type_path) if type_path.qself.is_none() => type_path
@@ -219,16 +242,16 @@ fn require_source(foreign: &Type, source: &Ident, errors: &mut Errors) {
     };
     match first_segment {
         Some(first_segment) if first_segment == source => {}
-        Some(first_segment) => errors.report(
-            foreign,
-            &format!(
+        Some(first_segment) => {
+            let message = format!(
                 "this type's path starts with `{first_segment}`, but the entry stands in \
                  the group `{source}`; write the full path and move it to its own group"
-            ),
-        ),
-        None => errors.report(
-            foreign,
-            &format!("write this type as a path that starts with `{source}`"),
-        ),
+            );
+            errors.report(foreign, message);
+        }
+        None => {
+            let message = format!("write this type as a path that starts with `{source}`");
+            errors.report(foreign, message);
+        }
     }
 }

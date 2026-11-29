@@ -1,7 +1,10 @@
 //! Parsing of `#[wit(...)]` attributes and doc comments.
 
+use std::fmt::Display;
+
 use quote::ToTokens;
 use syn::meta::ParseNestedMeta;
+use syn::parse::Parse;
 use syn::{Attribute, Expr, ExprLit, ExprPath, Ident, Lit, LitStr, Meta, Path, Type, parse_quote};
 
 /// Collects every problem in an item so one compilation reports them all.
@@ -11,6 +14,7 @@ pub(crate) struct Errors {
 }
 
 impl Errors {
+    /// Adds `error` to the errors reported together.
     pub(crate) fn push(&mut self, error: syn::Error) {
         match &mut self.combined {
             Some(combined) => combined.combine(error),
@@ -18,12 +22,17 @@ impl Errors {
         }
     }
 
-    /// Report `message` at the source location of `tokens`.
-    pub(crate) fn report(&mut self, tokens: impl ToTokens, message: &str) {
+    /// Reports `message` at the source location of `tokens`.
+    pub(crate) fn report(&mut self, tokens: impl ToTokens, message: impl Display) {
         let error = syn::Error::new_spanned(tokens, message);
         self.push(error);
     }
 
+    /// Returns every collected error as one, or `Ok` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the combined error when anything was pushed or reported.
     pub(crate) fn finish(self) -> syn::Result<()> {
         match self.combined {
             Some(combined) => Err(combined),
@@ -64,7 +73,8 @@ pub(crate) struct ComputedField {
 }
 
 impl ComputedField {
-    /// `display = "name"`: the value's `Display` text as the field `name`.
+    /// Creates the computed field of `display = "name"`: the value's `Display`
+    /// text as the field `name`.
     fn display(name: LitStr) -> Self {
         Self {
             name,
@@ -73,19 +83,23 @@ impl ComputedField {
         }
     }
 
+    /// Parses `field(name = "…", into = W, with = function)`; all three keys
+    /// are required.
     fn parse(meta: &ParseNestedMeta<'_>) -> syn::Result<Self> {
         let mut name = None;
         let mut wire_type = None;
         let mut function = None;
         meta.parse_nested_meta(|entry| {
             if entry.path.is_ident("name") {
-                set_string(&mut name, &entry)
+                let parsed_name = parse_once(name.is_some(), &entry)?;
+                name = Some(parsed_name);
+                Ok(())
             } else if entry.path.is_ident("into") {
-                let parsed_type = entry.value()?.parse()?;
+                let parsed_type = parse_value(&entry)?;
                 wire_type = Some(parsed_type);
                 Ok(())
             } else if entry.path.is_ident("with") {
-                let parsed_function = entry.value()?.parse()?;
+                let parsed_function = parse_value(&entry)?;
                 function = Some(parsed_function);
                 Ok(())
             } else {
@@ -106,18 +120,26 @@ impl ComputedField {
 }
 
 impl ContainerAttributes {
+    /// Parses every `#[wit(...)]` attribute of a struct or enum.
+    ///
+    /// A malformed entry is reported to `errors` and the others are still
+    /// read, so one compilation shows every problem of the item.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_string(&mut parsed.name, &meta)
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                Ok(())
             } else if meta.path.is_ident("interface") {
-                set_string(&mut parsed.interface, &meta)
+                let interface = parse_once(parsed.interface.is_some(), &meta)?;
+                parsed.interface = Some(interface);
+                Ok(())
             } else if meta.path.is_ident("transparent") {
-                parsed.transparent = Some(meta.path.clone());
+                parsed.transparent = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = meta.value()?.parse()?;
+                let crate_path = parse_value(&meta)?;
                 parsed.crate_path = Some(crate_path);
                 Ok(())
             } else if meta.path.is_ident("field") {
@@ -125,7 +147,7 @@ impl ContainerAttributes {
                 parsed.computed_fields.push(computed_field);
                 Ok(())
             } else if meta.path.is_ident("display") {
-                let name = meta.value()?.parse()?;
+                let name = parse_value(&meta)?;
                 parsed.computed_fields.push(ComputedField::display(name));
                 Ok(())
             } else if meta.path.is_ident("skip") {
@@ -135,29 +157,22 @@ impl ContainerAttributes {
                     Ok(())
                 })
             } else if meta.path.is_ident("map") {
-                if parsed.map.is_some() {
-                    return Err(meta.error("`map` is given more than once"));
-                }
-                let map = meta.value()?.parse()?;
+                let map = parse_once(parsed.map.is_some(), &meta)?;
                 parsed.map = Some(map);
                 Ok(())
             } else if meta.path.is_ident("cases") {
-                set_string(&mut parsed.cases, &meta)
+                let cases = parse_once(parsed.cases.is_some(), &meta)?;
+                parsed.cases = Some(cases);
+                Ok(())
             } else if meta.path.is_ident("remote") {
-                if parsed.remote.is_some() {
-                    return Err(meta.error("`remote` is given more than once"));
-                }
-                let remote = meta.value()?.parse()?;
+                let remote = parse_once(parsed.remote.is_some(), &meta)?;
                 parsed.remote = Some(remote);
                 Ok(())
             } else if meta.path.is_ident("convert") {
-                parsed.convert = Some(meta.path.clone());
+                parsed.convert = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                if parsed.public_path.is_some() {
-                    return Err(meta.error("`path` is given more than once"));
-                }
-                let public_path = meta.value()?.parse()?;
+                let public_path = parse_once(parsed.public_path.is_some(), &meta)?;
                 parsed.public_path = Some(public_path);
                 Ok(())
             } else {
@@ -202,21 +217,32 @@ pub(crate) enum FieldRule {
 }
 
 impl FieldAttributes {
+    /// Parses every `#[wit(...)]` attribute of a field.
+    ///
+    /// # Steps
+    ///
+    /// 1. Read each entry; `name` and `with` are stored as they come, every
+    ///    other key is the field's one representation rule.
+    /// 2. Attach `with` to the `into` rule it modifies. Both orders are
+    ///    accepted, so this runs after every entry was read.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         // `with` modifies `into`, in either order, so it is combined afterwards.
         let mut with_function: Option<(ExprPath, Path)> = None;
 
+        // 1. The entries.
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                return set_string(&mut parsed.name, &meta);
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                return Ok(());
             }
             if meta.path.is_ident("with") {
                 if with_function.is_some() {
                     return Err(meta.error("`with` is given more than once"));
                 }
-                let function = meta.value()?.parse()?;
-                with_function = Some((function, meta.path.clone()));
+                let function = parse_value(&meta)?;
+                with_function = Some((function, meta.path));
                 return Ok(());
             }
 
@@ -227,7 +253,7 @@ impl FieldAttributes {
             } else if meta.path.is_ident("skip") {
                 FieldRule::Skip
             } else if meta.path.is_ident("into") {
-                let wire_type = meta.value()?.parse()?;
+                let wire_type = parse_value(&meta)?;
                 FieldRule::Into {
                     wire_type,
                     function: None,
@@ -242,22 +268,38 @@ impl FieldAttributes {
             }
             parsed.rule = Some(DeclaredRule {
                 rule,
-                declared_by: meta.path.clone(),
+                declared_by: meta.path,
             });
             Ok(())
         });
 
+        // 2. `with` joins its `into` rule.
         if let Some((with, declared_by)) = with_function {
-            match &mut parsed.rule {
+            // The rule is taken out and stored again: with its function when it
+            // is an `into` rule, unchanged otherwise.
+            let declared_rule = parsed.rule.take();
+            match declared_rule {
                 Some(DeclaredRule {
-                    rule: FieldRule::Into { function, .. },
-                    ..
-                }) => *function = Some(with),
-                _ => errors.report(
-                    declared_by,
-                    "`with` supplies the value of an `into` rule; \
-                     write `into = WireType, with = function`",
-                ),
+                    rule: FieldRule::Into { wire_type, .. },
+                    declared_by: into_declared_by,
+                }) => {
+                    let rule = FieldRule::Into {
+                        wire_type,
+                        function: Some(with),
+                    };
+                    parsed.rule = Some(DeclaredRule {
+                        rule,
+                        declared_by: into_declared_by,
+                    });
+                }
+                other_rule => {
+                    parsed.rule = other_rule;
+                    errors.report(
+                        declared_by,
+                        "`with` supplies the value of an `into` rule; \
+                         write `into = WireType, with = function`",
+                    );
+                }
             }
         }
         parsed
@@ -272,13 +314,18 @@ pub(crate) struct VariantAttributes {
 }
 
 impl VariantAttributes {
+    /// Parses every `#[wit(...)]` attribute of an enum variant.
     pub(crate) fn parse(attributes: &[Attribute], errors: &mut Errors) -> Self {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_string(&mut parsed.name, &meta)
+                let name = parse_once(parsed.name.is_some(), &meta)?;
+                parsed.name = Some(name);
+                Ok(())
             } else if meta.path.is_ident("payload") {
-                set_string(&mut parsed.payload, &meta)
+                let payload = parse_once(parsed.payload.is_some(), &meta)?;
+                parsed.payload = Some(payload);
+                Ok(())
             } else {
                 Err(meta.error("expected `name` or `payload`"))
             }
@@ -287,6 +334,10 @@ impl VariantAttributes {
     }
 }
 
+/// Calls `parse_entry` for each entry of every `#[wit(...)]` attribute.
+///
+/// Other attributes are skipped. An attribute that fails to parse is reported
+/// to `errors`, and the remaining attributes are still read.
 fn parse_wit_attributes(
     attributes: &[Attribute],
     errors: &mut Errors,
@@ -303,21 +354,47 @@ fn parse_wit_attributes(
     }
 }
 
-fn set_string(slot: &mut Option<LitStr>, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
-    if slot.is_some() {
-        return Err(meta.error("this attribute is given more than once"));
+/// Parses the value of `meta`, rejecting a key that was `already_given`.
+///
+/// The caller says whether it holds a value for the key, and stores the new
+/// one. One rule for every option, so each repeated key is reported the same
+/// way: `` `name` is given more than once ``.
+pub(crate) fn parse_once<T: Parse>(
+    already_given: bool,
+    meta: &ParseNestedMeta<'_>,
+) -> syn::Result<T> {
+    if already_given {
+        let key = meta.path.to_token_stream();
+        let message = format!("`{key}` is given more than once");
+        return Err(meta.error(message));
     }
-    let literal = meta.value()?.parse()?;
-    *slot = Some(literal);
-    Ok(())
+    parse_value(meta)
 }
 
-/// The item's `///` documentation, one line per comment line.
+/// Parses the value written after `=` in `key = value`.
+///
+/// Finding the value and parsing it can each fail, so each is a statement.
+pub(crate) fn parse_value<T: Parse>(meta: &ParseNestedMeta<'_>) -> syn::Result<T> {
+    let value_tokens = meta.value()?;
+    value_tokens.parse()
+}
+
+/// Returns the item's `///` documentation, one line per comment line.
 ///
 /// The single space that conventionally follows `///` is removed. Returns
 /// `None` when the item has no documentation text.
+///
+/// # Examples
+///
+/// ```text
+/// /// Inspect `resource`.         ->  Some("Inspect `resource`.\n\nIt must be selected.")
+/// ///
+/// /// It must be selected.
+///
+/// #[derive(Debug)] only          ->  None
+/// ```
 pub(crate) fn docs(attributes: &[Attribute]) -> Option<String> {
-    let mut lines = Vec::new();
+    let mut documentation = String::new();
     for attribute in attributes {
         let Meta::NameValue(name_value) = &attribute.meta else {
             continue;
@@ -335,14 +412,15 @@ pub(crate) fn docs(attributes: &[Attribute]) -> Option<String> {
         let comment = text.value();
         for comment_line in comment.lines() {
             let line = comment_line.strip_prefix(' ').unwrap_or(comment_line);
-            lines.push(line.trim_end().to_owned());
+            let trimmed_line = line.trim_end();
+            documentation.push_str(trimmed_line);
+            documentation.push('\n');
         }
         if comment.is_empty() {
-            lines.push(String::new());
+            documentation.push('\n');
         }
     }
 
-    let documentation = lines.join("\n");
     let trimmed_documentation = documentation.trim_matches('\n');
     if trimmed_documentation.is_empty() {
         None
