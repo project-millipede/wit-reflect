@@ -13,6 +13,9 @@ publish = true
 
 [package.metadata.docs.rs]
 all-features = true
+# Lets the crate enable `doc_cfg`, which shows the feature or target an item
+# needs. docs.rs builds with a nightly rustdoc.
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["derive"]

@@ -373,6 +373,9 @@
 //! in the repository is the worked example; `docs/phases.md` records the
 //! evidence and the limits of each phase.
 
+// On docs.rs, mark each item that needs a feature or a target with a badge.
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod bindings;
 pub mod component;
 mod error;
