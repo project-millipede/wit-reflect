@@ -32,6 +32,7 @@ pub struct ResolvedPackage {
     pub(crate) type_names: HashMap<TypeKey, String>,
 }
 
+/// A resolved interface of this package, in rendering order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Interface {
     pub(crate) name: String,
@@ -50,6 +51,8 @@ pub(crate) struct Use {
     pub(crate) names: Vec<String>,
 }
 
+/// A type the interface defines: reflected from a Rust type, or derived by
+/// resolution for a payload record or the cases of a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Definition {
     /// The Rust type this definition was reflected from. `None` for a payload
@@ -63,15 +66,20 @@ pub(crate) struct Definition {
     pub(crate) body: Body,
 }
 
+/// What a definition declares, with every type written as WIT source text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Body {
+    /// `record`: its fields in declaration order.
     Record(Vec<ResolvedField>),
+    /// `variant`: cases that may carry a payload.
     Variant(Vec<ResolvedCase>),
     /// Cases never carry a payload.
     Enum(Vec<ResolvedCase>),
+    /// `resource`: its exported functions in declaration order.
     Resource(Vec<ResolvedFunction>),
 }
 
+/// A record field with its type as WIT source text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedField {
     pub(crate) name: &'static str,
@@ -80,6 +88,7 @@ pub(crate) struct ResolvedField {
     pub(crate) ty: String,
 }
 
+/// A case of a variant or enum.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedCase {
     pub(crate) name: &'static str,
@@ -88,6 +97,8 @@ pub(crate) struct ResolvedCase {
     pub(crate) payload: Option<String>,
 }
 
+/// A function with its signature written as WIT source text and kept as
+/// reflected types for generated forwarding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedFunction {
     pub(crate) name: &'static str,
@@ -102,6 +113,7 @@ pub(crate) struct ResolvedFunction {
     pub(crate) rust_path: &'static str,
 }
 
+/// Where a function belongs: to an interface or to a resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionKind {
     /// A function of an interface.
@@ -111,7 +123,9 @@ pub(crate) enum FunctionKind {
         /// Whether the Rust method takes `&mut self`.
         exclusive: bool,
     },
+    /// A `static func` of a resource.
     Static,
+    /// The `constructor` of a resource.
     Constructor,
 }
 
@@ -125,6 +139,7 @@ impl From<MethodKind> for FunctionKind {
     }
 }
 
+/// A function parameter with its type as WIT source text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedParam {
     pub(crate) name: &'static str,
@@ -136,12 +151,14 @@ pub(crate) struct ResolvedParam {
     pub(crate) by_reference: bool,
 }
 
+/// A resolved world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct World {
     pub(crate) name: String,
     pub(crate) items: Vec<ResolvedWorldItem>,
 }
 
+/// One import or export of a world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedWorldItem {
     pub(crate) direction: Direction,
@@ -153,11 +170,13 @@ pub(crate) struct ResolvedWorldItem {
 }
 
 impl ResolvedPackage {
+    /// Returns the world named `name`, if the package declares one.
     pub(crate) fn world(&self, name: &str) -> Option<&World> {
         self.worlds.iter().find(|declared| declared.name == name)
     }
 
-    /// The owner path of every type that generated bindings use unchanged.
+    /// Returns the owner path of every type that generated bindings use
+    /// unchanged.
     pub(crate) fn owner_paths(&self) -> HashMap<TypeKey, &'static str> {
         self.interfaces
             .iter()
@@ -167,6 +186,20 @@ impl ResolvedPackage {
     }
 }
 
+/// Validates `schema` and resolves it into a package; see [`Schema::resolve`].
+///
+/// # Steps
+///
+/// 1. Check the declarations and place every type in one interface. These
+///    checks are independent of each other, so all their problems are
+///    reported together.
+/// 2. Resolve the names of each interface. A namespace is meaningful only
+///    once every type has exactly one owner, so this runs only after step 1
+///    succeeded.
+///
+/// # Errors
+///
+/// Returns every problem of the first step that fails.
 pub(crate) fn resolve(schema: &Schema) -> Result<ResolvedPackage, SchemaErrors> {
     let graph = schema.graph();
     let externals = schema.external_interfaces();
@@ -217,12 +250,21 @@ pub(crate) fn resolve(schema: &Schema) -> Result<ResolvedPackage, SchemaErrors> 
     })
 }
 
-/// The interfaces with every separately recorded resource function added to
-/// the declaration of its resource.
+/// Returns the interfaces with every separately recorded resource function
+/// added to the declaration of its resource.
 ///
 /// A resource that no interface declares is placed as any other type is: it
 /// belongs to the only interface that reaches it, usually through the
 /// function that returns it.
+///
+/// # Steps
+///
+/// 1. Add each recorded function to its resource's declaration. Functions of
+///    an undeclared resource are gathered per resource, in recorded order.
+/// 2. Place each undeclared resource in the only interface that reaches it.
+///    Placing one can make another reachable, so this repeats until a round
+///    places nothing.
+/// 3. Report a resource that no interface reaches.
 fn attach_resource_methods(
     graph: &TypeGraph,
     declarations: &[InterfaceDeclaration],
@@ -284,11 +326,20 @@ fn attach_resource_methods(
     declarations
 }
 
-/// The positions of the interfaces that reach `resource`: through the
+/// Returns the positions of the interfaces that reach `resource`: through the
 /// signature of a function, or through a type such a signature refers to.
 ///
 /// The walk is the one `Placement::assign` makes. It stops at a type another
 /// interface declares, whose references belong to that interface.
+///
+/// # Steps
+///
+/// For each interface:
+///
+/// 1. Start from its roots: declared types and function signatures.
+/// 2. Pop a type; the interface reaches `resource` if it is the type.
+/// 3. Otherwise queue the type's references, unless it was visited or another
+///    interface declares it.
 fn reaching_interfaces(
     graph: &TypeGraph,
     declarations: &[InterfaceDeclaration],
@@ -331,6 +382,7 @@ fn reaching_interfaces(
     reaching
 }
 
+/// Reports each cycle the graph recorded while reflecting.
 fn report_cycles(graph: &TypeGraph, errors: &mut Vec<SchemaError>) {
     for cycle in graph.cycles() {
         errors.push(SchemaError::RecursiveType {
@@ -339,7 +391,8 @@ fn report_cycles(graph: &TypeGraph, errors: &mut Vec<SchemaError>) {
     }
 }
 
-/// Interfaces and worlds share the package's namespace.
+/// Checks the names of the package's interfaces and worlds, which share one
+/// namespace.
 fn check_package_items(
     declarations: &[InterfaceDeclaration],
     worlds: &[WorldDeclaration],
@@ -361,12 +414,14 @@ fn check_package_items(
     }
 }
 
+/// Checks that every external interface is named by a valid interface path.
 fn check_external_paths(externals: &[ExternalInterfaceDeclaration], errors: &mut Vec<SchemaError>) {
     for external in externals {
         check_interface_path(&external.path, errors);
     }
 }
 
+/// Checks `path` against `namespace:package/interface@version`.
 fn check_interface_path(path: &str, errors: &mut Vec<SchemaError>) {
     if let Err(reason) = package_name::validate_interface_path(path) {
         errors.push(SchemaError::InvalidInterfacePath {
@@ -376,6 +431,10 @@ fn check_interface_path(path: &str, errors: &mut Vec<SchemaError>) {
     }
 }
 
+/// Checks `name` against the WIT identifier grammar.
+///
+/// `subject` describes what the name is for. It is called only when the name
+/// is invalid, so a valid name costs no formatting.
 fn check_name(name: &str, subject: impl FnOnce() -> String, errors: &mut Vec<SchemaError>) {
     if let Err(reason) = identifier::validate(name) {
         errors.push(SchemaError::InvalidIdentifier {
@@ -386,7 +445,7 @@ fn check_name(name: &str, subject: impl FnOnce() -> String, errors: &mut Vec<Sch
     }
 }
 
-/// Check the functions of every interface and the functions of its resources.
+/// Checks the functions of every interface and the functions of its resources.
 fn check_operations(
     graph: &TypeGraph,
     declarations: &[InterfaceDeclaration],
@@ -407,6 +466,9 @@ fn check_operations(
     }
 }
 
+/// Checks the functions attached to `declared`: it must be a resource, its
+/// functions must have distinct names, and it has at most one constructor,
+/// which returns the resource.
 fn check_methods(graph: &TypeGraph, declared: &DeclaredType, errors: &mut Vec<SchemaError>) {
     if declared.methods.is_empty() {
         return;
@@ -454,7 +516,8 @@ fn check_methods(graph: &TypeGraph, declared: &DeclaredType, errors: &mut Vec<Sc
     }
 }
 
-/// A function's own name, its parameter names and the values it exchanges.
+/// Checks a function's own name, its parameter names and the values it
+/// exchanges.
 fn check_function(function_label: &str, function: &Function, errors: &mut Vec<SchemaError>) {
     check_name(function.name, || function_label.to_owned(), errors);
 
@@ -487,7 +550,7 @@ fn check_function(function_label: &str, function: &Function, errors: &mut Vec<Sc
     }
 }
 
-/// Check the shape of every definition this package would define.
+/// Checks the shape of every definition this package would define.
 fn check_definitions(graph: &TypeGraph, placement: &Placement<'_>, errors: &mut Vec<SchemaError>) {
     for (key, definition) in graph.definitions() {
         if !placement.reached_locally.contains(key) {
@@ -531,6 +594,8 @@ fn check_definitions(graph: &TypeGraph, placement: &Placement<'_>, errors: &mut 
     }
 }
 
+/// Checks a case's payload: its value type, or the fields of its payload
+/// record.
 fn check_payload(rust_type: &str, case: &Case, errors: &mut Vec<SchemaError>) {
     match &case.payload {
         Payload::None => {}
@@ -542,6 +607,7 @@ fn check_payload(rust_type: &str, case: &Case, errors: &mut Vec<SchemaError>) {
     }
 }
 
+/// Checks the names and value types of a record's fields.
 fn check_fields(owner: &str, fields: &[Field], errors: &mut Vec<SchemaError>) {
     let field_names = fields.iter().map(|field| field.name);
     check_members(owner, "field", field_names, errors);
@@ -550,8 +616,10 @@ fn check_fields(owner: &str, fields: &[Field], errors: &mut Vec<SchemaError>) {
     }
 }
 
-/// A definition needs at least one member, and member names must be distinct
-/// WIT identifiers. Distinct Rust identifiers can share one kebab-case name.
+/// Checks that a definition has at least one member and that member names are
+/// distinct WIT identifiers.
+///
+/// Distinct Rust identifiers can share one kebab-case name.
 fn check_members(
     owner: &str,
     member_kind: &str,
@@ -576,6 +644,7 @@ fn check_members(
     }
 }
 
+/// Reports a unit type in `ty` outside a `result` side.
 fn check_value_type(owner: &str, ty: &Type, errors: &mut Vec<SchemaError>) {
     if has_misplaced_unit(ty) {
         errors.push(SchemaError::UnitOutsideResult {
@@ -584,7 +653,16 @@ fn check_value_type(owner: &str, ty: &Type, errors: &mut Vec<SchemaError>) {
     }
 }
 
-/// Whether `ty` contains the unit type anywhere but directly as a `result` side.
+/// Returns whether `ty` contains the unit type anywhere but directly as a
+/// `result` side.
+///
+/// # Examples
+///
+/// ```text
+/// Result<(), String>       -> false   (a unit side is written `_`)
+/// Vec<()>                  -> true
+/// Option<Result<(), ()>>   -> false
+/// ```
 fn has_misplaced_unit(ty: &Type) -> bool {
     match ty {
         Type::Tuple(elements) => elements.is_empty() || elements.iter().any(has_misplaced_unit),
@@ -621,6 +699,7 @@ enum Location {
     External(usize),
 }
 
+/// The interface that owns a type, and the name that interface gives it.
 #[derive(Clone, Copy)]
 struct Owner<'schema> {
     location: Location,
@@ -638,6 +717,15 @@ struct Placement<'schema> {
 }
 
 impl<'schema> Placement<'schema> {
+    /// Assigns every named type its owning interface.
+    ///
+    /// # Steps
+    ///
+    /// 1. A declared type belongs to the interface that declares it.
+    /// 2. Walk the references of each local interface from its roots. The walk
+    ///    stops at a type another interface owns, which becomes an import.
+    /// 3. An undeclared type belongs to the only interface that reaches it;
+    ///    one reached by several is reported as ambiguous.
     fn assign(
         graph: &TypeGraph,
         declarations: &'schema [InterfaceDeclaration],
@@ -759,14 +847,21 @@ impl<'schema> Placement<'schema> {
         }
     }
 
+    /// Returns where the type `key` is defined, if it has an owner.
     fn location(&self, key: TypeKey) -> Option<Location> {
         let owner = self.owners.get(&key)?;
         Some(owner.location)
     }
 
-    /// Give each placed type the name recorded for it apart from an interface.
+    /// Gives each placed type the name recorded for it apart from an interface.
     ///
     /// A name the owning interface declares itself is kept.
+    ///
+    /// # Steps
+    ///
+    /// 1. Collect the distinct names given to each type, in the order given.
+    /// 2. A type given exactly one name takes it, unless its interface named
+    ///    it; a type given several is reported.
     fn apply_names(&mut self, names: &'schema [DeclaredName], errors: &mut Vec<SchemaError>) {
         // 1. Collect the distinct names of each type, in the order given.
         let mut names_by_type: Vec<(TypeKey, &'static str, Vec<&'schema str>)> = Vec::new();
@@ -806,8 +901,8 @@ impl<'schema> Placement<'schema> {
     }
 }
 
-/// The named types an interface refers to directly: its declared types and
-/// everything in the signatures of its functions and resource functions.
+/// Returns the named types an interface refers to directly: its declared types
+/// and everything in the signatures of its functions and resource functions.
 fn interface_roots(declaration: &InterfaceDeclaration) -> Vec<TypeKey> {
     let mut roots = Vec::new();
     for declared in &declaration.declared {
@@ -824,6 +919,7 @@ fn interface_roots(declaration: &InterfaceDeclaration) -> Vec<TypeKey> {
     roots
 }
 
+/// Queues every named type in the parameters and the result of `function`.
 fn collect_function_references(function: &Function, pending: &mut Vec<TypeKey>) {
     for param in &function.params {
         collect_type_references(&param.ty, pending);
@@ -831,7 +927,7 @@ fn collect_function_references(function: &Function, pending: &mut Vec<TypeKey>) 
     collect_type_references(&function.result, pending);
 }
 
-/// Queue every named type that `definition` refers to directly.
+/// Queues every named type that `definition` refers to directly.
 fn collect_references(definition: &TypeDef, pending: &mut Vec<TypeKey>) {
     match definition.kind() {
         TypeDefKind::Record(fields) => collect_field_references(fields, pending),
@@ -844,6 +940,7 @@ fn collect_references(definition: &TypeDef, pending: &mut Vec<TypeKey>) {
     }
 }
 
+/// Queues every named type in the payloads of `cases`.
 fn collect_case_references(cases: &[Case], pending: &mut Vec<TypeKey>) {
     for case in cases {
         match &case.payload {
@@ -854,12 +951,14 @@ fn collect_case_references(cases: &[Case], pending: &mut Vec<TypeKey>) {
     }
 }
 
+/// Queues every named type in the types of `fields`.
 fn collect_field_references(fields: &[Field], pending: &mut Vec<TypeKey>) {
     for field in fields {
         collect_type_references(&field.ty, pending);
     }
 }
 
+/// Queues every named type that `ty` contains, at any depth.
 fn collect_type_references(ty: &Type, pending: &mut Vec<TypeKey>) {
     match ty {
         Type::Named(key) | Type::Own(key) | Type::Borrow(key) => pending.push(*key),
@@ -889,7 +988,8 @@ fn collect_type_references(ty: &Type, pending: &mut Vec<TypeKey>) {
     }
 }
 
-/// Worlds refer to interfaces by name or path; resolve and check each item.
+/// Resolves and checks each world item; worlds refer to interfaces by name or
+/// path.
 fn resolve_worlds(
     worlds: &[WorldDeclaration],
     declarations: &[InterfaceDeclaration],
@@ -958,7 +1058,8 @@ struct Names<'schema> {
 }
 
 impl<'schema> Names<'schema> {
-    /// The declared name, or the default from the type's own definition.
+    /// Returns the declared name, or the default from the type's own
+    /// definition.
     fn name_of(&self, key: TypeKey) -> &'schema str {
         let declared_name = self
             .placement
@@ -971,12 +1072,14 @@ impl<'schema> Names<'schema> {
         }
     }
 
-    /// `ty` as WIT source text.
+    /// Returns `ty` as WIT source text.
     fn expression(&self, ty: &Type) -> String {
         let expression = Expression { ty, names: self };
         expression.to_string()
     }
 
+    /// Resolves `function` with its parameter and result types written as WIT
+    /// source text.
     fn function(
         &self,
         function: &Function,
@@ -1009,7 +1112,7 @@ impl<'schema> Names<'schema> {
         }
     }
 
-    /// The name of every type that has an owning interface.
+    /// Returns the name of every type that has an owning interface.
     fn type_names(&self) -> HashMap<TypeKey, String> {
         self.placement
             .owners
@@ -1020,12 +1123,20 @@ impl<'schema> Names<'schema> {
 }
 
 /// Writes a type expression with resolved, keyword-escaped names.
+///
+/// # Examples
+///
+/// ```text
+/// Result<(), ReadError>   ->  result<_, read-error>
+/// Vec<Type>               ->  list<%type>   (`type` is a WIT keyword)
+/// ```
 struct Expression<'names, 'schema> {
     ty: &'names Type,
     names: &'names Names<'schema>,
 }
 
 impl<'names> Expression<'names, '_> {
+    /// Returns the expression of `ty`, a type nested in this one.
     fn nested(&self, ty: &'names Type) -> Self {
         Self {
             ty,
@@ -1033,6 +1144,7 @@ impl<'names> Expression<'names, '_> {
         }
     }
 
+    /// Returns the resolved name of `key`, escaped where it is a keyword.
     fn name(&self, key: TypeKey) -> Escaped<'names> {
         let name = self.names.name_of(key);
         Escaped(name)
@@ -1085,7 +1197,8 @@ impl fmt::Display for Expression<'_, '_> {
     }
 }
 
-/// The names declared for types of external interfaces are WIT identifiers too.
+/// Checks that the names declared for types of external interfaces are WIT
+/// identifiers too.
 fn check_external_type_names(
     externals: &[ExternalInterfaceDeclaration],
     names: &Names<'_>,
@@ -1113,7 +1226,14 @@ struct InterfaceScope<'run, 'schema> {
 }
 
 impl InterfaceScope<'_, '_> {
-    /// Build the interface: definitions in graph order, imports, functions.
+    /// Builds the interface: definitions in graph order, imports, functions.
+    ///
+    /// # Steps
+    ///
+    /// 1. Define every type this interface owns, in graph order.
+    /// 2. Claim the imported names and group them by owner.
+    /// 3. Resolve the interface's free functions.
+    /// 4. Report every name claimed more than once.
     fn resolve(
         mut self,
         position: usize,
@@ -1123,6 +1243,7 @@ impl InterfaceScope<'_, '_> {
         let declaration = &declarations[position];
         let here = Location::Local(position);
 
+        // 1. Definitions.
         for (key, definition) in self.names.graph.definitions() {
             if self.names.placement.location(*key) != Some(here) {
                 continue;
@@ -1134,8 +1255,10 @@ impl InterfaceScope<'_, '_> {
                 .map_or(&[][..], |declared| declared.methods.as_slice());
             self.define(*key, definition, declared_methods);
         }
+        // 2. Imports.
         let uses = self.import(position, declarations, externals);
 
+        // 3. Functions.
         let mut functions = Vec::with_capacity(declaration.functions.len());
         for declared in &declaration.functions {
             let function = &declared.function;
@@ -1147,6 +1270,7 @@ impl InterfaceScope<'_, '_> {
             functions.push(resolved_function);
         }
 
+        // 4. Clashes.
         self.namespace
             .report_clashes(&declaration.name, self.errors);
         Interface {
@@ -1157,7 +1281,7 @@ impl InterfaceScope<'_, '_> {
         }
     }
 
-    /// Add the definition of `key`, preceded by the payload records it needs.
+    /// Adds the definition of `key`, preceded by the payload records it needs.
     fn define(&mut self, key: TypeKey, definition: &TypeDef, methods: &[DeclaredMethod]) {
         let name = self.names.name_of(key);
         check_name(
@@ -1222,6 +1346,7 @@ impl InterfaceScope<'_, '_> {
         });
     }
 
+    /// Resolves `cases`, defining a payload record for each struct-like case.
     fn cases(&mut self, key: TypeKey, variant_name: &str, cases: &[Case]) -> Vec<ResolvedCase> {
         let mut resolved_cases = Vec::with_capacity(cases.len());
         for case in cases {
@@ -1235,7 +1360,7 @@ impl InterfaceScope<'_, '_> {
         resolved_cases
     }
 
-    /// Define the cases of a record-of-cases and return their type as WIT
+    /// Defines the cases of a record-of-cases and returns their type as WIT
     /// source text.
     ///
     /// The name is derived from the resolved record name, so instantiations of
@@ -1275,7 +1400,7 @@ impl InterfaceScope<'_, '_> {
         cases_type
     }
 
-    /// The payload of `case` as WIT source text.
+    /// Returns the payload of `case` as WIT source text.
     ///
     /// A WIT case carries at most one value. The fields of a struct-like case
     /// therefore become a record, defined immediately before its variant.
@@ -1314,7 +1439,7 @@ impl InterfaceScope<'_, '_> {
         }
     }
 
-    /// Claim the names this interface imports and group them by owner.
+    /// Claims the names this interface imports and groups them by owner.
     ///
     /// Local owners come first in declaration order, then external ones, and
     /// names are sorted. The `use` lines therefore do not depend on the order
@@ -1367,6 +1492,7 @@ impl InterfaceScope<'_, '_> {
     }
 }
 
+/// Resolves `fields` with their types written as WIT source text.
 fn resolve_fields(fields: &[Field], names: &Names<'_>) -> Vec<ResolvedField> {
     fields
         .iter()
@@ -1387,10 +1513,12 @@ struct Namespace {
 }
 
 impl Namespace {
+    /// Records that `origin` claims `name`.
     fn claim(&mut self, name: &str, origin: String) {
         self.claims.entry(name.to_owned()).or_default().push(origin);
     }
 
+    /// Reports every name that more than one origin claims.
     fn report_clashes(self, interface: &str, errors: &mut Vec<SchemaError>) {
         for (name, origins) in self.claims {
             if origins.len() > 1 {

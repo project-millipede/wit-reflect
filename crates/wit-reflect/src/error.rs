@@ -214,7 +214,7 @@ pub struct SchemaErrors {
 }
 
 impl SchemaErrors {
-    /// Succeed when nothing was reported; otherwise return all reports.
+    /// Succeeds when nothing was reported; otherwise returns all reports.
     pub(crate) fn check(errors: Vec<SchemaError>) -> Result<(), Self> {
         if errors.is_empty() {
             Ok(())
@@ -223,7 +223,8 @@ impl SchemaErrors {
         }
     }
 
-    /// The individual problems in the order they were found.
+    /// Returns an iterator over the individual problems, in the order they were
+    /// found.
     pub fn iter(&self) -> std::slice::Iter<'_, SchemaError> {
         self.errors.iter()
     }

@@ -106,7 +106,8 @@ pub struct ForwardingErrors {
 }
 
 impl ForwardingErrors {
-    /// The single problem that the schema declares no world named `world`.
+    /// Returns the single problem that the schema declares no world named
+    /// `world`.
     pub(crate) fn unknown_world(world: &str) -> Self {
         let unknown_world = ForwardingError::UnknownWorld {
             world: world.to_owned(),
@@ -116,6 +117,7 @@ impl ForwardingErrors {
         }
     }
 
+    /// Succeeds when nothing was reported; otherwise returns all reports.
     fn check(errors: Vec<ForwardingError>) -> Result<(), Self> {
         if errors.is_empty() {
             Ok(())
@@ -124,7 +126,8 @@ impl ForwardingErrors {
         }
     }
 
-    /// The individual problems in the order they were found.
+    /// Returns an iterator over the individual problems, in the order they were
+    /// found.
     pub fn iter(&self) -> std::slice::Iter<'_, ForwardingError> {
         self.errors.iter()
     }
@@ -162,7 +165,7 @@ impl fmt::Display for ForwardingErrors {
 impl std::error::Error for ForwardingErrors {}
 
 impl ResolvedPackage {
-    /// Render the Rust source that implements the interfaces `world` exports.
+    /// Renders the Rust source that implements the interfaces `world` exports.
     ///
     /// The component crate includes the result as a module next to the
     /// bindings that [`bindings`](Self::bindings) sets up:
@@ -184,6 +187,14 @@ impl ResolvedPackage {
     /// [`ResourceCell`](crate::component::ResourceCell) of its Rust type. It
     /// expects the bindings at the crate root and follows wit-bindgen 0.63.
     ///
+    /// # Steps
+    ///
+    /// 1. Find the world.
+    /// 2. Determine each resource's Rust type from the paths of its functions.
+    /// 3. Write the header and the `Component` type.
+    /// 4. Implement the traits of every exported interface of this package.
+    /// 5. Return the text, or every problem found on the way.
+    ///
     /// # Errors
     ///
     /// Returns every [`ForwardingError`] found: an unknown world, a parameter
@@ -191,10 +202,12 @@ impl ResolvedPackage {
     /// that is not absolute, and a resource whose Rust type cannot be
     /// determined.
     pub fn forwarding(&self, world: &str) -> Result<String, ForwardingErrors> {
+        // 1. The world.
         let Some(exported_world) = self.world(world) else {
             return Err(ForwardingErrors::unknown_world(world));
         };
 
+        // 2. The Rust type of each resource.
         let mut errors = Vec::new();
         let resource_types = resource_types(&self.interfaces, &mut errors);
         let mut renderer = Renderer {
@@ -204,6 +217,7 @@ impl ResolvedPackage {
             errors,
             text: String::new(),
         };
+        // 3. The header and `Component`.
         renderer.line(
             0,
             &format!(
@@ -222,6 +236,7 @@ impl ResolvedPackage {
         );
         renderer.line(0, "pub struct Component;");
 
+        // 4. One implementation per exported interface of this package.
         for item in &exported_world.items {
             if item.direction != Direction::Export {
                 continue;
@@ -235,11 +250,12 @@ impl ResolvedPackage {
             renderer.interface(&module, interface);
         }
 
+        // 5. The text, or every problem.
         ForwardingErrors::check(renderer.errors)?;
         Ok(renderer.text)
     }
 
-    /// The module wit-bindgen generates for an exported interface.
+    /// Returns the module wit-bindgen generates for an exported interface.
     ///
     /// A named export is `exports::<label>`. Otherwise the module follows the
     /// interface's identity: `exports::<namespace>::<package>::<interface>`.
@@ -256,7 +272,8 @@ impl ResolvedPackage {
     }
 }
 
-/// The Rust type of every resource, taken from the paths of its functions.
+/// Returns the Rust type of every resource, taken from the paths of its
+/// functions.
 ///
 /// `owner::Session::inspect` names a function of `owner::Session`.
 fn resource_types(
@@ -295,7 +312,15 @@ fn resource_types(
     resource_types
 }
 
-/// A WIT name as the Rust function, parameter or module name wit-bindgen uses.
+/// Converts a WIT name into the Rust function, parameter or module name
+/// wit-bindgen uses.
+///
+/// # Examples
+///
+/// ```text
+/// inspect-file -> inspect_file
+/// type         -> type_
+/// ```
 fn rust_ident(name: &str) -> String {
     if RUST_KEYWORDS.contains(&name) {
         format!("{name}_")
@@ -304,7 +329,14 @@ fn rust_ident(name: &str) -> String {
     }
 }
 
-/// A WIT name as the Rust type name wit-bindgen uses.
+/// Converts a WIT name into the Rust type name wit-bindgen uses.
+///
+/// # Examples
+///
+/// ```text
+/// file-range -> FileRange
+/// guest      -> Guest_
+/// ```
 fn rust_type_name(name: &str) -> String {
     // `Guest` is the name of the trait wit-bindgen generates.
     if name == "guest" {
@@ -314,6 +346,7 @@ fn rust_type_name(name: &str) -> String {
     }
 }
 
+/// The forwarding file while it is written, with the problems found so far.
 struct Renderer<'package> {
     type_names: &'package HashMap<TypeKey, String>,
     /// The owner path of every type the bindings use unchanged.
@@ -324,6 +357,7 @@ struct Renderer<'package> {
 }
 
 impl<'package> Renderer<'package> {
+    /// Appends `text` as one line, indented `depth` levels.
     fn line(&mut self, depth: usize, text: &str) {
         for _ in 0..depth {
             self.text.push_str(INDENT);
@@ -332,12 +366,14 @@ impl<'package> Renderer<'package> {
         self.text.push('\n');
     }
 
+    /// Appends an empty line.
     fn blank(&mut self) {
         self.text.push('\n');
     }
 
-    /// `impl Guest` for the interface and `impl Guest<Resource>` for each of
-    /// its resources. An interface of types only needs no implementation.
+    /// Writes `impl Guest` for the interface and `impl Guest<Resource>` for
+    /// each of its resources. An interface of types only needs no
+    /// implementation.
     fn interface(&mut self, module: &str, interface: &Interface) {
         let resources: Vec<(&Definition, &[ResolvedFunction])> = interface
             .definitions
@@ -396,8 +432,8 @@ impl<'package> Renderer<'package> {
         }
     }
 
-    /// The cell type registered for a resource, or `None` after reporting
-    /// that its Rust type is unknown.
+    /// Returns the cell type registered for a resource, or `None` after
+    /// reporting that its Rust type is unknown.
     fn resource_cell(&mut self, resource: &Definition) -> Option<String> {
         let rust_type = resource.key.and_then(|key| self.resource_types.get(&key));
         match rust_type {
@@ -409,7 +445,7 @@ impl<'package> Renderer<'package> {
         }
     }
 
-    /// Report once per resource that its Rust type cannot be named.
+    /// Reports once per resource that its Rust type cannot be named.
     fn report_unknown_resource(&mut self, resource: &str) {
         // A resource with functions of several types was reported as such.
         let is_reported = self.errors.iter().any(|error| match error {
@@ -426,8 +462,18 @@ impl<'package> Renderer<'package> {
         }
     }
 
-    /// One trait function: its binding signature, the call and the result.
+    /// Writes one trait function: its binding signature, the call and the
+    /// result.
+    ///
+    /// # Steps
+    ///
+    /// 1. Check that the operation's path resolves from another crate.
+    /// 2. Write the signature, in the binding's names and types.
+    /// 3. Write the call to the Rust operation, after any statements its
+    ///    arguments need.
+    /// 4. Write the result, in the binding's representation.
     fn function(&mut self, module: &str, label: &str, function: &ResolvedFunction) {
+        // 1. The path.
         let is_absolute = function.rust_path.contains("::")
             && !function.rust_path.starts_with("self::")
             && !function.rust_path.starts_with("super::");
@@ -438,7 +484,7 @@ impl<'package> Renderer<'package> {
             });
         }
 
-        // 1. The signature, in the binding's names and types.
+        // 2. The signature, in the binding's names and types.
         let mut parameters = Vec::with_capacity(function.params.len() + 1);
         let mut arguments = Vec::with_capacity(function.params.len() + 1);
         match function.kind {
@@ -487,13 +533,13 @@ impl<'package> Renderer<'package> {
         };
         self.line(1, &signature);
 
-        // 2. The call to the Rust operation.
+        // 3. The call to the Rust operation.
         for preparation in preparations {
             self.line(2, &preparation);
         }
         let call = format!("{}({})", function.rust_path, arguments.join(", "));
 
-        // 3. The result, in the binding's representation.
+        // 4. The result, in the binding's representation.
         match (&function.kind, &function.result_type) {
             (FunctionKind::Constructor, _) => {
                 self.line(2, &format!("let constructed = {call};"));
@@ -515,7 +561,8 @@ impl<'package> Renderer<'package> {
         self.line(1, "}");
     }
 
-    /// The expression passed for a parameter, with any statements it needs.
+    /// Returns the expression passed for a parameter, with any statements it
+    /// needs.
     fn argument(
         &mut self,
         param: &ResolvedParam,
@@ -544,6 +591,8 @@ impl<'package> Renderer<'package> {
         }
     }
 
+    /// Returns the resolved WIT name of `key`, or its Rust name if no
+    /// interface of this package owns it.
     fn type_name(&self, key: TypeKey) -> &'package str {
         let resolved_name = self.type_names.get(&key);
         match resolved_name {
@@ -553,10 +602,18 @@ impl<'package> Renderer<'package> {
         }
     }
 
-    /// The Rust type wit-bindgen uses for `ty` inside `module`.
+    /// Returns the Rust type wit-bindgen uses for `ty` inside `module`.
     ///
     /// Every named type an interface refers to is nameable in the interface's
     /// own module, either defined there or aliased by its `use`.
+    ///
+    /// # Examples
+    ///
+    /// ```text
+    /// list<string>        -> ::std::vec::Vec<::std::string::String>
+    /// borrow<session>     -> <module>::SessionBorrow<'_>
+    /// an unchanged type   -> its owner path, such as owner::Progress
+    /// ```
     fn binding_type(&self, ty: &Type, module: &str) -> String {
         match ty {
             Type::Bool => "bool".to_owned(),
@@ -621,7 +678,7 @@ impl<'package> Renderer<'package> {
     }
 }
 
-/// Whether generated forwarding can pass a parameter of this type.
+/// Returns whether generated forwarding can pass a parameter of this type.
 fn is_supported_parameter(ty: &Type) -> bool {
     match ty {
         // A borrowed resource is supported as the parameter itself.
@@ -630,8 +687,9 @@ fn is_supported_parameter(ty: &Type) -> bool {
     }
 }
 
-/// Numbers, booleans, text, and lists, options and tuples of those: values
-/// whose binding type is also the type the Rust operation takes.
+/// Returns whether `ty` is a plain value: a number, a boolean, text, or a list,
+/// option or tuple of those, whose binding type is also the type the Rust
+/// operation takes.
 fn is_plain_value(ty: &Type) -> bool {
     match ty {
         Type::Bool
@@ -653,6 +711,7 @@ fn is_plain_value(ty: &Type) -> bool {
     }
 }
 
+/// Returns whether `ty` contains a resource handle at any depth.
 fn contains_handle(ty: &Type) -> bool {
     match ty {
         Type::Own(_) | Type::Borrow(_) => true,

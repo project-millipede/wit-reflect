@@ -57,16 +57,25 @@ impl FromStr for PackageName {
 }
 
 impl PackageName {
+    /// Returns the namespace, the part before `:`.
     pub(crate) fn namespace(&self) -> &str {
         &self.namespace
     }
 
+    /// Returns the package's own name, the part between `:` and `@`.
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    /// The identity of one of the package's interfaces or worlds:
+    /// Returns the identity of one of the package's interfaces or worlds:
     /// `namespace:package/item`, followed by `@version` when versioned.
+    ///
+    /// # Examples
+    ///
+    /// ```text
+    /// example:session@0.1.0, "native" -> "example:session/native@0.1.0"
+    /// example:session,       "native" -> "example:session/native"
+    /// ```
     pub(crate) fn item_id(&self, item: &str) -> String {
         match &self.version {
             Some(version) => format!("{}:{}/{item}@{version}", self.namespace, self.name),
@@ -85,9 +94,17 @@ impl fmt::Display for PackageName {
     }
 }
 
-/// Check `path` against `namespace:package/interface` with an optional `@version`.
+/// Checks `path` against `namespace:package/interface` with an optional
+/// `@version`.
 ///
 /// On failure, returns the reason as the tail of a sentence.
+///
+/// # Examples
+///
+/// ```text
+/// "wasi:io/streams@0.2.0"  -> Ok(())
+/// "wasi:io"                -> Err("it does not follow `namespace:package/interface`")
+/// ```
 pub(crate) fn validate_interface_path(path: &str) -> Result<(), String> {
     let (unversioned_path, version_text) = split_version(path);
     let Some((package_text, interface)) = unversioned_path.split_once('/') else {
@@ -126,6 +143,7 @@ pub struct PackageNameError {
     reason: Reason,
 }
 
+/// Which part of a package name is invalid, and why.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 enum Reason {
     #[error("expected `namespace:name`")]

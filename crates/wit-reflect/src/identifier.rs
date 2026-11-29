@@ -79,9 +79,18 @@ pub enum IdentifierError {
     InvalidCharacter(char),
 }
 
-/// Check `name` against the WIT identifier grammar.
+/// Checks `name` against the WIT identifier grammar.
 ///
 /// A keyword is a valid identifier; [`Escaped`] writes its `%` prefix.
+///
+/// # Examples
+///
+/// ```text
+/// "byte-length", "HTTP-status", "u8"   -> Ok(())
+/// "byte--length"                       -> Err(EmptyWord)
+/// "Http"                               -> Err(MixedCase)
+/// "2d-point"                           -> Err(LeadingCharacter('2'))
+/// ```
 pub(crate) fn validate(name: &str) -> Result<(), IdentifierError> {
     let Some(leading_character) = name.chars().next() else {
         return Err(IdentifierError::Empty);
@@ -99,6 +108,8 @@ pub(crate) fn validate(name: &str) -> Result<(), IdentifierError> {
     Ok(())
 }
 
+/// Checks one `-`-separated word: not empty, ASCII letters and digits only,
+/// and its letters all of one case.
 fn validate_word(word: &str) -> Result<(), IdentifierError> {
     if word.is_empty() {
         return Err(IdentifierError::EmptyWord);
@@ -123,6 +134,13 @@ fn validate_word(word: &str) -> Result<(), IdentifierError> {
 }
 
 /// Displays an identifier as WIT source, prefixing keywords with `%`.
+///
+/// # Examples
+///
+/// ```text
+/// Escaped("resource") -> %resource
+/// Escaped("session")  -> session
+/// ```
 pub(crate) struct Escaped<'name>(pub(crate) &'name str);
 
 impl fmt::Display for Escaped<'_> {

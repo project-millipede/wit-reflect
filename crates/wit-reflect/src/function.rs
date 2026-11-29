@@ -35,7 +35,7 @@ impl<Reflected> fmt::Debug for Operation<Reflected> {
 }
 
 impl<Reflected> Operation<Reflected> {
-    /// Pair the reflection of a function with the path that names it.
+    /// Pairs the reflection of a function with the path that names it.
     #[must_use]
     pub fn new(reflect: fn(&mut TypeGraph) -> Reflected, rust_path: &'static str) -> Self {
         Self { reflect, rust_path }
@@ -55,7 +55,8 @@ pub struct Function {
 }
 
 impl Function {
-    /// A function with its WIT name, parameters in order and result type.
+    /// Creates a function with its WIT name, parameters in order and result
+    /// type.
     ///
     /// The unit type as `result` means the function returns nothing.
     #[must_use]
@@ -68,7 +69,7 @@ impl Function {
         }
     }
 
-    /// Attach documentation, rendered as WIT `///` comments.
+    /// Attaches documentation, rendered as WIT `///` comments.
     #[must_use]
     pub fn with_docs(mut self, docs: &'static str) -> Self {
         self.docs = Some(docs);
@@ -86,7 +87,7 @@ pub struct Param {
 }
 
 impl Param {
-    /// A parameter the Rust function takes by value.
+    /// Creates a parameter the Rust function takes by value.
     #[must_use]
     pub fn new(name: &'static str, ty: Type) -> Self {
         Self {
@@ -96,7 +97,7 @@ impl Param {
         }
     }
 
-    /// A parameter the Rust function takes behind a shared reference.
+    /// Creates a parameter the Rust function takes behind a shared reference.
     ///
     /// `ty` is the referent's type as seen through the reference; see
     /// [`Type::borrowed`].
@@ -121,6 +122,7 @@ pub struct Method<R: ?Sized> {
     resource: PhantomData<fn() -> R>,
 }
 
+/// How a function belongs to its resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MethodKind {
     /// Called on a borrowed resource.
@@ -135,13 +137,13 @@ pub(crate) enum MethodKind {
 }
 
 impl<R: ?Sized> Method<R> {
-    /// A function called on a borrowed `R`, declared with `&self`.
+    /// Creates a function called on a borrowed `R`, declared with `&self`.
     #[must_use]
     pub fn borrowing(function: Function) -> Self {
         Self::new(function, MethodKind::Method { exclusive: false })
     }
 
-    /// A function called on a borrowed `R`, declared with `&mut self`.
+    /// Creates a function called on a borrowed `R`, declared with `&mut self`.
     ///
     /// A WIT method still receives a shared borrow. The forwarding code
     /// obtains exclusive access through the resource's cell.
@@ -150,18 +152,20 @@ impl<R: ?Sized> Method<R> {
         Self::new(function, MethodKind::Method { exclusive: true })
     }
 
-    /// An associated function of `R` without a receiver: a WIT `static func`.
+    /// Creates an associated function of `R` without a receiver: a WIT
+    /// `static func`.
     #[must_use]
     pub fn associated(function: Function) -> Self {
         Self::new(function, MethodKind::Static)
     }
 
-    /// The WIT `constructor` of `R`. Its result must be `R` itself.
+    /// Creates the WIT `constructor` of `R`. Its result must be `R` itself.
     #[must_use]
     pub fn constructor(function: Function) -> Self {
         Self::new(function, MethodKind::Constructor)
     }
 
+    /// Creates a function of `R` exported as `kind`.
     fn new(function: Function, kind: MethodKind) -> Self {
         Self {
             function,

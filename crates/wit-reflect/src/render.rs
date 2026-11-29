@@ -29,7 +29,8 @@ impl fmt::Display for ResolvedPackage {
     }
 }
 
-/// Imports first, then types, then functions, separated by blank lines.
+/// Writes an interface: imports first, then types, then functions, separated by
+/// blank lines.
 fn write_interface(formatter: &mut fmt::Formatter<'_>, interface: &Interface) -> fmt::Result {
     writeln!(formatter, "interface {} {{", Escaped(&interface.name))?;
 
@@ -56,6 +57,7 @@ fn write_interface(formatter: &mut fmt::Formatter<'_>, interface: &Interface) ->
     writeln!(formatter, "}}")
 }
 
+/// Writes `use <source>.{<names>};`.
 fn write_use(formatter: &mut fmt::Formatter<'_>, import: &Use) -> fmt::Result {
     write!(formatter, "{ITEM_INDENT}use {}.{{", import.source)?;
     for (position, name) in import.names.iter().enumerate() {
@@ -67,6 +69,8 @@ fn write_use(formatter: &mut fmt::Formatter<'_>, import: &Use) -> fmt::Result {
     writeln!(formatter, "}};")
 }
 
+/// Writes a definition with its documentation; a resource without functions
+/// has no body.
 fn write_definition(formatter: &mut fmt::Formatter<'_>, definition: &Definition) -> fmt::Result {
     write_docs(formatter, ITEM_INDENT, definition.docs)?;
     let name = Escaped(&definition.name);
@@ -101,6 +105,7 @@ fn write_definition(formatter: &mut fmt::Formatter<'_>, definition: &Definition)
     writeln!(formatter, "{ITEM_INDENT}}}")
 }
 
+/// Writes the cases of a variant or enum, each with its documentation.
 fn write_cases(formatter: &mut fmt::Formatter<'_>, cases: &[ResolvedCase]) -> fmt::Result {
     for case in cases {
         write_docs(formatter, MEMBER_INDENT, case.docs)?;
@@ -113,6 +118,8 @@ fn write_cases(formatter: &mut fmt::Formatter<'_>, cases: &[ResolvedCase]) -> fm
     Ok(())
 }
 
+/// Writes a function at `indent`: its documentation, its kind and its
+/// signature. A constructor has no name and no written result.
 fn write_function(
     formatter: &mut fmt::Formatter<'_>,
     indent: &str,
@@ -145,6 +152,7 @@ fn write_function(
     writeln!(formatter, ";")
 }
 
+/// Writes a world and its imports and exports, in declaration order.
 fn write_world(formatter: &mut fmt::Formatter<'_>, world: &World) -> fmt::Result {
     writeln!(formatter, "world {} {{", Escaped(&world.name))?;
     for item in &world.items {
@@ -165,7 +173,8 @@ fn write_world(formatter: &mut fmt::Formatter<'_>, world: &World) -> fmt::Result
     writeln!(formatter, "}}")
 }
 
-/// One `///` line per documentation line; blank lines stay blank comments.
+/// Writes one `///` line per documentation line; blank lines stay blank
+/// comments.
 fn write_docs(
     formatter: &mut fmt::Formatter<'_>,
     indent: &str,

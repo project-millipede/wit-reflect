@@ -23,7 +23,7 @@ pub trait Widen {
     /// The fixed-width type that holds every value of `Self`.
     type Wire: WitType;
 
-    /// Convert without loss.
+    /// Converts without loss.
     fn widen(self) -> Self::Wire;
 }
 
@@ -56,23 +56,26 @@ impl Widen for isize {
     }
 }
 
-/// `#[wit(display)]`: a value exported as its `Display` text.
+/// Reflects `#[wit(display)]`: a value exported as its `Display` text.
 #[must_use]
 pub fn display<S: fmt::Display + ?Sized>(_graph: &mut TypeGraph) -> Type {
     Type::String
 }
 
-/// `#[wit(widen)]`: a target-width integer exported at its lossless width.
+/// Reflects `#[wit(widen)]`: a target-width integer exported at its lossless
+/// width.
 pub fn widened<S: Widen>(graph: &mut TypeGraph) -> Type {
     S::Wire::wit_type(graph)
 }
 
-/// `#[wit(into = W)]`: a value exported as `W`, obtained with `W::from`.
+/// Reflects `#[wit(into = W)]`: a value exported as `W`, obtained with
+/// `W::from`.
 pub fn converted<S, W: From<S> + WitType>(graph: &mut TypeGraph) -> Type {
     W::wit_type(graph)
 }
 
-/// `#[wit(with = function)]`: a value computed from the whole parent `P`.
+/// Reflects `#[wit(with = function)]`: a value computed from the whole parent
+/// `P`.
 ///
 /// The wire type is the function's return type. A sibling-dependent
 /// projection and a computed field such as a `Display` message both use this.
@@ -89,11 +92,22 @@ pub fn computed<P: ?Sized, W: WitType>(_function: fn(&P) -> W, graph: &mut TypeG
 ///
 /// It does not implement `Display` itself. That keeps the conversion from
 /// every `Display` type unambiguous.
+///
+/// # Examples
+///
+/// ```
+/// use std::net::Ipv4Addr;
+///
+/// use wit_reflect::rule::DisplayText;
+///
+/// let text = DisplayText::from(Ipv4Addr::LOCALHOST);
+/// assert_eq!(text.into_string(), "127.0.0.1");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayText(String);
 
 impl DisplayText {
-    /// The text.
+    /// Returns the text.
     #[must_use]
     pub fn into_string(self) -> String {
         self.0
@@ -131,7 +145,7 @@ pub trait Represents<Foreign> {
     /// The type the contract shows.
     type As: WitType + Lower;
 
-    /// Convert a value into the shown type.
+    /// Converts a value into the shown type.
     fn represent(value: Foreign) -> Self::As;
 }
 
@@ -186,7 +200,7 @@ pub trait Choose<Map, Field> {
     /// How the field crosses inside its parent.
     type Passage: Passage;
 
-    /// The value in its wire form.
+    /// Returns the value in its wire form.
     fn choose(value: Field) -> Self::Wire;
 }
 

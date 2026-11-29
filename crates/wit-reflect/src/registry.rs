@@ -59,8 +59,8 @@ pub struct Position {
 }
 
 impl Position {
-    /// The position of a mark: its package, and `file!()`, `line!()` and
-    /// `column!()` where it is written.
+    /// Creates the position of a mark: its package, and `file!()`, `line!()`
+    /// and `column!()` where it is written.
     #[must_use]
     pub const fn new(package: &'static str, file: &'static str, line: u32, column: u32) -> Self {
         Self {
@@ -82,7 +82,7 @@ pub struct Registration {
 }
 
 impl Registration {
-    /// A registration that adds an item to a schema with `declare`.
+    /// Creates a registration that adds an item to a schema with `declare`.
     #[must_use]
     pub const fn new(position: Position, declare: fn(&mut Schema)) -> Self {
         Self { position, declare }
@@ -100,11 +100,18 @@ inventory::collect!(Registration);
 pub struct NothingRegistered;
 
 impl Schema {
-    /// Declare everything the linked crates registered, as the package
+    /// Declares everything the linked crates registered, as the package
     /// `package`.
     ///
     /// The result is an ordinary schema. Worlds, and anything no Rust item
     /// can state, are added to it as usual.
+    ///
+    /// # Steps
+    ///
+    /// 1. Collect every registration the linker gathered.
+    /// 2. Sort them by [`Position`], so the result does not depend on the
+    ///    linker's order.
+    /// 3. Apply each one to a new schema.
     ///
     /// # Errors
     ///
@@ -112,13 +119,16 @@ impl Schema {
     /// crate's registrations are linked only if the program names the crate;
     /// see the [module documentation](crate::registry).
     pub fn from_registry(package: PackageName) -> Result<Self, NothingRegistered> {
+        // 1. Every registration the linker collected.
         let mut registrations: Vec<&Registration> =
             inventory::iter::<Registration>.into_iter().collect();
         if registrations.is_empty() {
             return Err(NothingRegistered);
         }
+        // 2. Source order, which does not depend on the linker.
         registrations.sort_by_key(|registration| registration.position);
 
+        // 3. Each registration declares its item.
         let mut schema = Self::new(package);
         for registration in registrations {
             (registration.declare)(&mut schema);

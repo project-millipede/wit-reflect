@@ -53,6 +53,7 @@ pub(crate) struct DeclaredResourceMethod {
     pub(crate) method: DeclaredMethod,
 }
 
+/// One interface as declared: its types and its free functions.
 #[derive(Clone, Debug)]
 pub(crate) struct InterfaceDeclaration {
     pub(crate) name: String,
@@ -87,6 +88,7 @@ pub(crate) struct DeclaredType {
     pub(crate) methods: Vec<DeclaredMethod>,
 }
 
+/// One exported function of a resource.
 #[derive(Clone, Debug)]
 pub(crate) struct DeclaredMethod {
     pub(crate) kind: MethodKind,
@@ -95,12 +97,14 @@ pub(crate) struct DeclaredMethod {
     pub(crate) rust_path: &'static str,
 }
 
+/// One world as declared: its imports and exports in order.
 #[derive(Debug)]
 pub(crate) struct WorldDeclaration {
     pub(crate) name: String,
     pub(crate) items: Vec<WorldItem>,
 }
 
+/// One import or export of a world.
 #[derive(Debug)]
 pub(crate) struct WorldItem {
     pub(crate) direction: Direction,
@@ -110,14 +114,17 @@ pub(crate) struct WorldItem {
     pub(crate) target: String,
 }
 
+/// Whether a world imports or exports an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Direction {
+    /// `import`
     Import,
+    /// `export`
     Export,
 }
 
 impl Schema {
-    /// Start an empty package declaration.
+    /// Creates an empty package declaration.
     #[must_use]
     pub fn new(package: PackageName) -> Self {
         Self {
@@ -131,7 +138,7 @@ impl Schema {
         }
     }
 
-    /// Declare an interface, or continue one declared earlier under `name`.
+    /// Declares an interface, or continues one declared earlier under `name`.
     ///
     /// Interfaces are rendered in the order they are first declared.
     pub fn interface(&mut self, name: &str) -> InterfaceBuilder<'_> {
@@ -157,7 +164,7 @@ impl Schema {
         }
     }
 
-    /// Declare which types an interface of another package already defines.
+    /// Declares which types an interface of another package already defines.
     ///
     /// `path` names the interface as WIT does, for example
     /// `apple-code:filesystem/source@0.2.0`. Types placed here are imported
@@ -187,7 +194,7 @@ impl Schema {
         }
     }
 
-    /// Declare a world, or continue one declared earlier under `name`.
+    /// Declares a world, or continues one declared earlier under `name`.
     ///
     /// Worlds are rendered after the interfaces, in declaration order.
     pub fn world(&mut self, name: &str) -> WorldBuilder<'_> {
@@ -208,7 +215,7 @@ impl Schema {
         }
     }
 
-    /// Name `T` in whichever interface defines it.
+    /// Names `T` in whichever interface defines it.
     ///
     /// Use this for an instantiation of a generic type when the place that
     /// knows its name does not know its interface, such as a marked type
@@ -231,7 +238,7 @@ impl Schema {
         self
     }
 
-    /// Export a function of the resource `R` from the interface `R` belongs
+    /// Exports a function of the resource `R` from the interface `R` belongs
     /// to: the one that declares it, or else the only one that reaches it.
     /// That interface may be stated before or after this call.
     ///
@@ -252,7 +259,8 @@ impl Schema {
         self
     }
 
-    /// Validate the declarations and assign every type its name and interface.
+    /// Validates the declarations and assigns every type its name and
+    /// interface.
     ///
     /// Each named type belongs to exactly one interface:
     ///
@@ -277,31 +285,37 @@ impl Schema {
         resolve::resolve(self)
     }
 
+    /// Returns the package being declared.
     pub(crate) fn package(&self) -> &PackageName {
         &self.package
     }
 
+    /// Returns the definitions reflected so far.
     pub(crate) fn graph(&self) -> &TypeGraph {
         &self.graph
     }
 
+    /// Returns the declared interfaces, in declaration order.
     pub(crate) fn interfaces(&self) -> &[InterfaceDeclaration] {
         &self.interfaces
     }
 
+    /// Returns the declared external interfaces, in declaration order.
     pub(crate) fn external_interfaces(&self) -> &[ExternalInterfaceDeclaration] {
         &self.external_interfaces
     }
 
+    /// Returns the declared worlds, in declaration order.
     pub(crate) fn worlds(&self) -> &[WorldDeclaration] {
         &self.worlds
     }
 
+    /// Returns the names given with [`Schema::name_instantiation`].
     pub(crate) fn names(&self) -> &[DeclaredName] {
         &self.names
     }
 
-    /// Export from `interface` a free function whose signature is stated
+    /// Exports from `interface` a free function whose signature is stated
     /// instead of reflected.
     #[cfg(all(feature = "tasks", not(target_family = "wasm")))]
     pub(crate) fn declare_function(
@@ -317,9 +331,9 @@ impl Schema {
         });
     }
 
-    /// A reference to every reflected type that `name` names: a name given
-    /// with [`Schema::name_instantiation`] or `define_as`, or else the type's
-    /// default name.
+    /// Returns a reference to every reflected type that `name` names: a name
+    /// given with [`Schema::name_instantiation`] or `define_as`, or else the
+    /// type's default name.
     #[cfg(all(feature = "tasks", not(target_family = "wasm")))]
     pub(crate) fn types_named(&self, name: &str) -> Vec<Type> {
         let declared_names = self
@@ -349,12 +363,13 @@ impl Schema {
         types
     }
 
+    /// Returns the functions recorded with [`Schema::resource_method`].
     pub(crate) fn resource_methods(&self) -> &[DeclaredResourceMethod] {
         &self.resource_methods
     }
 }
 
-/// Reflect `T` and record it as declared by one interface.
+/// Reflects `T` and records it as declared by one interface.
 fn declare<'declared, T: WitType>(
     graph: &mut TypeGraph,
     declared: &'declared mut Vec<DeclaredType>,
@@ -379,7 +394,7 @@ pub struct InterfaceBuilder<'schema> {
 }
 
 impl InterfaceBuilder<'_> {
-    /// Define `T` in this interface under its default name.
+    /// Defines `T` in this interface under its default name.
     ///
     /// The default is the derive's `#[wit(name = "…")]`, or the Rust name in
     /// kebab case. Types that `T` refers to are discovered automatically.
@@ -388,7 +403,7 @@ impl InterfaceBuilder<'_> {
         self
     }
 
-    /// Define `T` in this interface under `name`.
+    /// Defines `T` in this interface under `name`.
     ///
     /// Use this for instantiations of a generic type, which otherwise share
     /// one default name:
@@ -404,7 +419,7 @@ impl InterfaceBuilder<'_> {
         self
     }
 
-    /// Export a free function from this interface.
+    /// Exports a free function from this interface.
     ///
     /// Pass the function with `operation!`, which refers
     /// to the signature that `#[wit_reflect::export]` reflected:
@@ -423,7 +438,7 @@ impl InterfaceBuilder<'_> {
         self
     }
 
-    /// Define the resource `R` in this interface under its default name.
+    /// Defines the resource `R` in this interface under its default name.
     ///
     /// The returned builder selects which of its functions are exported. A
     /// function that is not listed is not part of the contract.
@@ -431,11 +446,12 @@ impl InterfaceBuilder<'_> {
         self.declare_resource(None)
     }
 
-    /// Define the resource `R` in this interface under `name`.
+    /// Defines the resource `R` in this interface under `name`.
     pub fn resource_as<R: Resource>(&mut self, name: &str) -> ResourceBuilder<'_, R> {
         self.declare_resource(Some(name))
     }
 
+    /// Defines the resource `R` under `name` or its default name.
     fn declare_resource<R: Resource>(&mut self, name: Option<&str>) -> ResourceBuilder<'_, R> {
         let resource = declare::<R>(self.graph, &mut self.interface.declared, name);
         ResourceBuilder {
@@ -455,7 +471,7 @@ pub struct ResourceBuilder<'schema, R: ?Sized> {
 }
 
 impl<R: Resource> ResourceBuilder<'_, R> {
-    /// Export a method, static function or constructor of `R`.
+    /// Exports a method, static function or constructor of `R`.
     ///
     /// Pass it with `operation!`:
     ///
@@ -484,13 +500,13 @@ pub struct ExternalInterfaceBuilder<'schema> {
 }
 
 impl ExternalInterfaceBuilder<'_> {
-    /// State that the external interface defines `T` under its default name.
+    /// States that the external interface defines `T` under its default name.
     pub fn define<T: WitType>(&mut self) -> &mut Self {
         declare::<T>(self.graph, self.declared, None);
         self
     }
 
-    /// State that the external interface defines `T` under `name`.
+    /// States that the external interface defines `T` under `name`.
     pub fn define_as<T: WitType>(&mut self, name: &str) -> &mut Self {
         declare::<T>(self.graph, self.declared, Some(name));
         self
@@ -508,17 +524,17 @@ pub struct WorldBuilder<'schema> {
 }
 
 impl WorldBuilder<'_> {
-    /// `import <target>;`
+    /// Adds `import <target>;` to the world.
     pub fn import(&mut self, target: &str) -> &mut Self {
         self.add(Direction::Import, None, target)
     }
 
-    /// `export <target>;`
+    /// Adds `export <target>;` to the world.
     pub fn export(&mut self, target: &str) -> &mut Self {
         self.add(Direction::Export, None, target)
     }
 
-    /// `export <label>: <target>;`
+    /// Adds `export <label>: <target>;` to the world.
     ///
     /// The component export is named `label` instead of the interface's
     /// versioned identity.
@@ -526,6 +542,7 @@ impl WorldBuilder<'_> {
         self.add(Direction::Export, Some(label), target)
     }
 
+    /// Adds an import or export of `target`, optionally named `label`.
     fn add(&mut self, direction: Direction, label: Option<&str>, target: &str) -> &mut Self {
         self.world.items.push(WorldItem {
             direction,

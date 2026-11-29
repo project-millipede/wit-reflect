@@ -42,7 +42,7 @@ use crate::types::Type;
             crate's `wit_reflect::representations!` map"
 )]
 pub trait WitType: 'static {
-    /// Describe this type as a WIT type expression.
+    /// Describes this type as a WIT type expression.
     ///
     /// Named definitions reached on the way are recorded in `graph`.
     fn wit_type(graph: &mut TypeGraph) -> Type;

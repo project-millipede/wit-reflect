@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use crate::types::{Type, TypeDef, TypeDefKind, TypeKey};
 
+/// Returns how a type refers to the definition of `key`: an owned handle for
+/// a resource, a name for everything else.
 fn reference_to(key: TypeKey, definition: &TypeDef) -> Type {
     match definition.kind() {
         TypeDefKind::Resource => Type::Own(key),
@@ -35,7 +37,7 @@ pub struct TypeGraph {
 }
 
 impl TypeGraph {
-    /// Record the named definition of `T` and return a reference to it.
+    /// Records the named definition of `T` and returns a reference to it.
     ///
     /// `describe` runs only the first time `T` is reached. It reflects the
     /// field types through the graph it receives, which is how dependencies
@@ -47,16 +49,59 @@ impl TypeGraph {
     /// A type that reaches itself has no WIT representation. The cycle is
     /// recorded and reported by [`Schema::resolve`](crate::Schema::resolve);
     /// reflection still terminates.
+    ///
+    /// # Steps
+    ///
+    /// 1. A type that is already recorded returns its reference.
+    /// 2. A type whose `describe` is still running is a cycle: it is recorded,
+    ///    and the inner occurrence returns a reference without recursing.
+    /// 3. Otherwise `describe` runs, and reflects the field types through the
+    ///    graph.
+    /// 4. The definition is stored after the definitions its fields reached.
+    ///
+    /// # Examples
+    ///
+    /// A manual implementation of [`WitType`](crate::WitType) for a record:
+    ///
+    /// ```
+    /// use wit_reflect::{Field, Type, TypeDef, TypeGraph, WitType};
+    ///
+    /// struct Point {
+    ///     x: f64,
+    ///     y: f64,
+    /// }
+    ///
+    /// impl WitType for Point {
+    ///     fn wit_type(graph: &mut TypeGraph) -> Type {
+    ///         graph.define::<Self>(|graph| {
+    ///             TypeDef::record(
+    ///                 "point",
+    ///                 vec![
+    ///                     Field::new("x", f64::wit_type(graph)),
+    ///                     Field::new("y", f64::wit_type(graph)),
+    ///                 ],
+    ///             )
+    ///         })
+    ///     }
+    /// }
+    ///
+    /// let mut graph = TypeGraph::default();
+    /// let first = Point::wit_type(&mut graph);
+    /// // A second reflection returns the recorded definition's reference.
+    /// assert_eq!(Point::wit_type(&mut graph), first);
+    /// ```
     pub fn define<T: ?Sized + 'static>(
         &mut self,
         describe: impl FnOnce(&mut Self) -> TypeDef,
     ) -> Type {
         let key = TypeKey::of::<T>();
 
+        // 1. Already recorded.
         if let Some(position) = self.positions.get(&key) {
             let (_, definition) = &self.definitions[*position];
             return reference_to(key, definition);
         }
+        // 2. Reached from inside its own definition.
         let enclosing_position = self
             .in_progress
             .iter()
@@ -69,10 +114,12 @@ impl TypeGraph {
             return Type::Named(key);
         }
 
+        // 3. Described, with its field types reflected through the graph.
         self.in_progress.push(key);
         let definition = describe(self);
         self.in_progress.pop();
 
+        // 4. Stored after everything it reached.
         let reference = reference_to(key, &definition);
         let position = self.definitions.len();
         self.definitions.push((key, definition));
@@ -80,7 +127,8 @@ impl TypeGraph {
         reference
     }
 
-    /// The Rust type names from the enclosing definition back to itself.
+    /// Returns the Rust type names from the enclosing definition back to
+    /// itself.
     fn cycle_from(&self, enclosing_position: usize, repeated: TypeKey) -> Vec<&'static str> {
         let mut cycle: Vec<&'static str> = self.in_progress[enclosing_position..]
             .iter()
@@ -90,12 +138,12 @@ impl TypeGraph {
         cycle
     }
 
-    /// All definitions in completion order.
+    /// Returns all definitions in completion order.
     pub(crate) fn definitions(&self) -> &[(TypeKey, TypeDef)] {
         &self.definitions
     }
 
-    /// The definition a [`Type::Named`] reference points to.
+    /// Returns the definition a [`Type::Named`] reference points to.
     ///
     /// # Panics
     ///
@@ -109,13 +157,15 @@ impl TypeGraph {
         definition
     }
 
-    /// The reference to the definition of `key`, as [`TypeGraph::define`]
-    /// returns it.
+    /// Returns the reference to the definition of `key`, as
+    /// [`TypeGraph::define`] returns it.
     #[cfg(all(feature = "tasks", not(target_family = "wasm")))]
     pub(crate) fn reference(&self, key: TypeKey) -> Type {
         reference_to(key, self.definition(key))
     }
 
+    /// Returns every cycle found, as Rust type names from the outer occurrence
+    /// back to itself.
     pub(crate) fn cycles(&self) -> &[Vec<&'static str>] {
         &self.cycles
     }

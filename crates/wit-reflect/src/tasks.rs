@@ -112,7 +112,7 @@ pub enum TaskError {
     },
 }
 
-/// Rewrite the contract files of the component crate whose manifest is at
+/// Rewrites the contract files of the component crate whose manifest is at
 /// `manifest`.
 ///
 /// Returns the files whose contents changed. A file that is already current
@@ -137,7 +137,7 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
     Ok(written_paths)
 }
 
-/// Check that the contract files of the component crate whose manifest is at
+/// Checks that the contract files of the component crate whose manifest is at
 /// `manifest` are what the declarations generate. Nothing is written.
 ///
 /// A check never repairs: a stale file means a Rust declaration or a setting
@@ -161,7 +161,7 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     }
 }
 
-/// Run [`generate`], or [`check`] if the program was started with `--check`,
+/// Runs [`generate`], or [`check`] if the program was started with `--check`,
 /// and report the outcome on the standard streams.
 ///
 /// This is the whole body of a generator program's `main`.
@@ -201,7 +201,7 @@ struct GeneratedFile {
 }
 
 impl GeneratedFile {
-    /// Whether the file on disk already holds the generated contents. A
+    /// Returns whether the file on disk already holds the generated contents. A
     /// missing file is not current.
     fn is_current(&self) -> Result<bool, TaskError> {
         let read_result = fs::read_to_string(&self.path);
@@ -212,6 +212,7 @@ impl GeneratedFile {
         }
     }
 
+    /// Returns the error for a failed `action` on this file.
     fn error(&self, action: &'static str, source: io::Error) -> TaskError {
         TaskError::File {
             action,
@@ -221,10 +222,19 @@ impl GeneratedFile {
     }
 }
 
-/// The WIT package, the bindings file and the forwarding file, in that order.
+/// Returns the generated files: the WIT package, the bindings file and the
+/// forwarding file, in that order.
+///
+/// # Steps
+///
+/// 1. Read the settings from the manifest.
+/// 2. Declare the contract: the registered items, the stated functions and the
+///    world.
+/// 3. Resolve it, and render the three files from the one resolved package.
 fn generated_files(manifest: &Path) -> Result<Vec<GeneratedFile>, TaskError> {
+    // 1. The settings, taken apart so that each part is moved to where it is
+    //    used.
     let settings = Settings::read(manifest)?;
-    // The settings are taken apart, so each part is moved to where it is used.
     let Settings {
         package,
         world,
@@ -235,9 +245,11 @@ fn generated_files(manifest: &Path) -> Result<Vec<GeneratedFile>, TaskError> {
         bindings,
         forwarding,
     } = settings;
+    // 2. The contract.
     let mut schema = registered_schema(package, functions, manifest)?;
     declare_world(&mut schema, &world, &imports, &exports);
 
+    // 3. The files.
     let resolved = schema.resolve()?;
     let wit_text = resolved.to_string();
     let bindings_text = resolved.bindings(&world)?;
@@ -258,8 +270,8 @@ fn generated_files(manifest: &Path) -> Result<Vec<GeneratedFile>, TaskError> {
     ])
 }
 
-/// The registered declarations, completed with the functions the settings
-/// state.
+/// Returns the schema of the registered declarations, completed with the
+/// functions the settings state.
 fn registered_schema(
     package: PackageName,
     functions: Vec<FunctionSetting>,
@@ -284,7 +296,8 @@ fn registered_schema(
     Ok(schema)
 }
 
-/// The type a `function` entry `returns`, or what is wrong with the entry.
+/// Returns the type a `function` entry `returns`, or what is wrong with the
+/// entry.
 fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, String> {
     let Some(type_name) = &function.returns else {
         // The unit type: the function returns nothing.
@@ -307,7 +320,8 @@ fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, Stri
     }
 }
 
-/// Export the function a `function` entry states, with the result `result_type`.
+/// Exports the function a `function` entry states, with the result
+/// `result_type`.
 ///
 /// The model holds names and paths as `&'static str`, because every other one
 /// is a literal of the declaring crate. Settings are read once by a generator
@@ -330,7 +344,7 @@ fn declare_stated_function(schema: &mut Schema, function: FunctionSetting, resul
     schema.declare_function(&interface, signature, rust_path);
 }
 
-/// Add the world the settings describe, with its imports and exports.
+/// Adds the world the settings describe, with its imports and exports.
 fn declare_world(schema: &mut Schema, world_name: &str, imports: &[String], exports: &[Export]) {
     let mut world = schema.world(world_name);
     for import in imports {
