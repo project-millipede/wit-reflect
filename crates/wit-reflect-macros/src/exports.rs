@@ -162,7 +162,8 @@ fn expand_block(
 
     // 5. One registration for every marked function.
     let resource_type = &block.self_ty;
-    let declarations = marked_functions.iter().map(|function| {
+    let mut declarations = Vec::with_capacity(marked_functions.len());
+    for function in &marked_functions {
         let companion = companion_ident(function.ident);
         let rust_path = public_path(options.public_path.as_ref(), resource, Some(function.ident));
         let conditions = &function.conditions;
@@ -171,13 +172,14 @@ fn expand_block(
         } else {
             quote! { #[cfg(all(#(#conditions),*))] }
         };
-        quote! {
+        let declaration = quote! {
             #condition
             schema.resource_method::<#resource_type>(
                 #runtime::Operation::new(<#resource_type>::#companion, #rust_path),
             );
-        }
-    });
+        };
+        declarations.push(declaration);
+    }
     let registration = registration(runtime, &quote! { #(#declarations)* });
     Ok(quote! {
         #block

@@ -17,7 +17,7 @@ use crate::schema::{
     DeclaredMethod, DeclaredName, DeclaredResourceMethod, DeclaredType, Direction,
     ExternalInterfaceDeclaration, InterfaceDeclaration, Schema, WorldDeclaration,
 };
-use crate::types::{Case, Field, Payload, Type, TypeDef, TypeDefKind, TypeKey};
+use crate::types::{Case, EnumCase, Field, Payload, Type, TypeDef, TypeDefKind, TypeKey};
 
 /// A validated WIT package.
 ///
@@ -178,11 +178,19 @@ impl ResolvedPackage {
     /// Returns the owner path of every type that generated bindings use
     /// unchanged.
     pub(crate) fn owner_paths(&self) -> HashMap<TypeKey, &'static str> {
-        self.interfaces
-            .iter()
-            .flat_map(|interface| &interface.definitions)
-            .filter_map(|definition| Some((definition.key?, definition.owner_path?)))
-            .collect()
+        let mut owner_paths = HashMap::new();
+        for interface in &self.interfaces {
+            for definition in &interface.definitions {
+                let Some(key) = definition.key else {
+                    continue;
+                };
+                let Some(owner_path) = definition.owner_path else {
+                    continue;
+                };
+                owner_paths.insert(key, owner_path);
+            }
+        }
+        owner_paths
     }
 }
 
@@ -279,11 +287,7 @@ fn attach_resource_methods(
     let mut undeclared: Vec<DeclaredType> = Vec::new();
     for recorded in resource_methods {
         let resource_key = recorded.resource.definition_key();
-        let declaration = declarations
-            .iter_mut()
-            .flat_map(|declaration| &mut declaration.declared)
-            .chain(&mut undeclared)
-            .find(|declared| declared.ty.definition_key() == resource_key);
+        let declaration = find_declaration(&mut declarations, &mut undeclared, resource_key);
         match declaration {
             Some(declaration) => declaration.methods.push(recorded.method.clone()),
             None => undeclared.push(DeclaredType {
@@ -326,6 +330,25 @@ fn attach_resource_methods(
     declarations
 }
 
+/// Returns the declaration of the type with `key`: the one an interface makes,
+/// or else the one among `undeclared`.
+fn find_declaration<'declarations>(
+    declarations: &'declarations mut [InterfaceDeclaration],
+    undeclared: &'declarations mut [DeclaredType],
+    key: Option<TypeKey>,
+) -> Option<&'declarations mut DeclaredType> {
+    for declaration in declarations {
+        for declared in &mut declaration.declared {
+            if declared.ty.definition_key() == key {
+                return Some(declared);
+            }
+        }
+    }
+    undeclared
+        .iter_mut()
+        .find(|declared| declared.ty.definition_key() == key)
+}
+
 /// Returns the positions of the interfaces that reach `resource`: through the
 /// signature of a function, or through a type such a signature refers to.
 ///
@@ -349,24 +372,10 @@ fn reaching_interfaces(
     let Some(target) = resource.ty.definition_key() else {
         return Vec::new();
     };
-    let declares = |declared: &[DeclaredType], key: TypeKey| {
-        declared
-            .iter()
-            .any(|declared| declared.ty.definition_key() == Some(key))
-    };
 
     let mut reaching = Vec::new();
-    for (position, declaration) in declarations.iter().enumerate() {
-        let is_declared_elsewhere = |key: TypeKey| {
-            let by_another_interface =
-                declarations.iter().enumerate().any(|(other, declaration)| {
-                    other != position && declares(&declaration.declared, key)
-                });
-            by_another_interface
-                || externals
-                    .iter()
-                    .any(|external| declares(&external.declared, key))
-        };
+    let numbered_declarations = declarations.iter().enumerate();
+    for (position, declaration) in numbered_declarations {
         let mut visited = HashSet::new();
         let mut pending = interface_roots(declaration);
         while let Some(key) = pending.pop() {
@@ -374,12 +383,48 @@ fn reaching_interfaces(
                 reaching.push(position);
                 break;
             }
-            if visited.insert(key) && !is_declared_elsewhere(key) {
-                collect_references(graph.definition(key), &mut pending);
+            let is_first_visit = visited.insert(key);
+            if !is_first_visit {
+                continue;
+            }
+            let is_declared_elsewhere =
+                is_declared_elsewhere(key, position, declarations, externals);
+            if !is_declared_elsewhere {
+                let definition = graph.definition(key);
+                collect_references(definition, &mut pending);
             }
         }
     }
     reaching
+}
+
+/// Returns whether one of the `declared` types is the type with `key`.
+fn declares(declared: &[DeclaredType], key: TypeKey) -> bool {
+    declared
+        .iter()
+        .any(|declared| declared.ty.definition_key() == Some(key))
+}
+
+/// Returns whether the type with `key` is declared by an interface other than
+/// the one at `position`, or by an external interface.
+fn is_declared_elsewhere(
+    key: TypeKey,
+    position: usize,
+    declarations: &[InterfaceDeclaration],
+    externals: &[ExternalInterfaceDeclaration],
+) -> bool {
+    let numbered_declarations = declarations.iter().enumerate();
+    for (other_position, declaration) in numbered_declarations {
+        if other_position != position && declares(&declaration.declared, key) {
+            return true;
+        }
+    }
+    for external in externals {
+        if declares(&external.declared, key) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reports each cycle the graph recorded while reflecting.
@@ -560,15 +605,15 @@ fn check_definitions(graph: &TypeGraph, placement: &Placement<'_>, errors: &mut 
         match definition.kind() {
             TypeDefKind::Record(fields) => check_fields(rust_type, fields, errors),
             TypeDefKind::Variant(cases) => {
-                let case_names = cases.iter().map(|case| case.name);
-                check_members(rust_type, "case", case_names, errors);
+                let case_names = case_names(cases);
+                check_members(rust_type, "case", &case_names, errors);
                 for case in cases {
                     check_payload(rust_type, case, errors);
                 }
             }
             TypeDefKind::Enum(cases) => {
-                let case_names = cases.iter().map(|case| case.name);
-                check_members(rust_type, "case", case_names, errors);
+                let case_names = enum_case_names(cases);
+                check_members(rust_type, "case", &case_names, errors);
             }
             TypeDefKind::RecordOfCases {
                 fields,
@@ -576,13 +621,14 @@ fn check_definitions(graph: &TypeGraph, placement: &Placement<'_>, errors: &mut 
                 cases,
             } => {
                 // The field holding the cases is a member of the record too.
-                let field_names = fields.iter().map(|field| field.name).chain([*cases_field]);
-                check_members(rust_type, "field", field_names, errors);
+                let mut field_names = field_names(fields);
+                field_names.push(cases_field);
+                check_members(rust_type, "field", &field_names, errors);
                 for field in fields {
                     check_value_type(rust_type, &field.ty, errors);
                 }
-                let case_names = cases.iter().map(|case| case.name);
-                check_members(rust_type, "case", case_names, errors);
+                let case_names = case_names(cases);
+                check_members(rust_type, "case", &case_names, errors);
                 for case in cases {
                     check_payload(rust_type, case, errors);
                 }
@@ -609,11 +655,38 @@ fn check_payload(rust_type: &str, case: &Case, errors: &mut Vec<SchemaError>) {
 
 /// Checks the names and value types of a record's fields.
 fn check_fields(owner: &str, fields: &[Field], errors: &mut Vec<SchemaError>) {
-    let field_names = fields.iter().map(|field| field.name);
-    check_members(owner, "field", field_names, errors);
+    let field_names = field_names(fields);
+    check_members(owner, "field", &field_names, errors);
     for field in fields {
         check_value_type(owner, &field.ty, errors);
     }
+}
+
+/// Returns the WIT name of every case, in declaration order.
+fn case_names(cases: &[Case]) -> Vec<&'static str> {
+    let mut names = Vec::with_capacity(cases.len());
+    for case in cases {
+        names.push(case.name);
+    }
+    names
+}
+
+/// Returns the WIT name of every case of an `enum`, in declaration order.
+fn enum_case_names(cases: &[EnumCase]) -> Vec<&'static str> {
+    let mut names = Vec::with_capacity(cases.len());
+    for case in cases {
+        names.push(case.name);
+    }
+    names
+}
+
+/// Returns the WIT name of every field, in declaration order.
+fn field_names(fields: &[Field]) -> Vec<&'static str> {
+    let mut names = Vec::with_capacity(fields.len());
+    for field in fields {
+        names.push(field.name);
+    }
+    names
 }
 
 /// Checks that a definition has at least one member and that member names are
@@ -623,11 +696,12 @@ fn check_fields(owner: &str, fields: &[Field], errors: &mut Vec<SchemaError>) {
 fn check_members(
     owner: &str,
     member_kind: &str,
-    names: impl Iterator<Item = &'static str>,
+    names: &[&'static str],
     errors: &mut Vec<SchemaError>,
 ) {
     let mut seen_names = HashSet::new();
     for name in names {
+        let name = *name;
         check_name(name, || format!("a {member_kind} of `{owner}`"), errors);
         let is_first_use = seen_names.insert(name);
         if !is_first_use {
@@ -667,10 +741,7 @@ fn has_misplaced_unit(ty: &Type) -> bool {
     match ty {
         Type::Tuple(elements) => elements.is_empty() || elements.iter().any(has_misplaced_unit),
         Type::List(inner) | Type::Option(inner) => has_misplaced_unit(inner),
-        Type::Result { ok, err } => {
-            let is_misplaced_in = |side: &Type| !side.is_unit() && has_misplaced_unit(side);
-            is_misplaced_in(ok) || is_misplaced_in(err)
-        }
+        Type::Result { ok, err } => is_misplaced_in_side(ok) || is_misplaced_in_side(err),
         Type::Bool
         | Type::U8
         | Type::U16
@@ -690,6 +761,12 @@ fn has_misplaced_unit(ty: &Type) -> bool {
     }
 }
 
+/// Returns whether a side of a `result` has a misplaced unit. The side may
+/// be the unit type itself, but may not contain it.
+fn is_misplaced_in_side(side: &Type) -> bool {
+    !side.is_unit() && has_misplaced_unit(side)
+}
+
 /// Where a named type is defined. Local interfaces sort before external ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Location {
@@ -704,6 +781,39 @@ enum Location {
 struct Owner<'schema> {
     location: Location,
     declared_name: Option<&'schema str>,
+}
+
+/// Returns how a message names the interface at `location`: a local one by
+/// its name, an external one by its path.
+fn described_location(
+    location: Location,
+    declarations: &[InterfaceDeclaration],
+    externals: &[ExternalInterfaceDeclaration],
+) -> String {
+    match location {
+        Location::Local(position) => declarations[position].name.clone(),
+        Location::External(position) => externals[position].path.clone(),
+    }
+}
+
+/// Returns the declared types of every interface with the interface's
+/// location: the local interfaces first, then the external ones.
+fn declared_by_location<'schema>(
+    declarations: &'schema [InterfaceDeclaration],
+    externals: &'schema [ExternalInterfaceDeclaration],
+) -> Vec<(Location, &'schema [DeclaredType])> {
+    let mut declared_by_location = Vec::with_capacity(declarations.len() + externals.len());
+    let numbered_declarations = declarations.iter().enumerate();
+    for (position, declaration) in numbered_declarations {
+        let location = Location::Local(position);
+        declared_by_location.push((location, declaration.declared.as_slice()));
+    }
+    let numbered_externals = externals.iter().enumerate();
+    for (position, external) in numbered_externals {
+        let location = Location::External(position);
+        declared_by_location.push((location, external.declared.as_slice()));
+    }
+    declared_by_location
 }
 
 /// Which interface owns each named type, and what each interface imports.
@@ -732,26 +842,15 @@ impl<'schema> Placement<'schema> {
         externals: &'schema [ExternalInterfaceDeclaration],
         errors: &mut Vec<SchemaError>,
     ) -> Self {
-        let describe = |location: Location| match location {
-            Location::Local(position) => declarations[position].name.clone(),
-            Location::External(position) => externals[position].path.clone(),
-        };
-
         // 1. A declared type belongs to the interface that declares it.
-        let local_declarations = declarations
-            .iter()
-            .enumerate()
-            .map(|(position, declaration)| (Location::Local(position), &declaration.declared));
-        let external_declarations = externals
-            .iter()
-            .enumerate()
-            .map(|(position, external)| (Location::External(position), &external.declared));
+        let declared_by_location = declared_by_location(declarations, externals);
         let mut owners: HashMap<TypeKey, Owner<'schema>> = HashMap::new();
-        for (location, declared_types) in local_declarations.chain(external_declarations) {
+        for (location, declared_types) in declared_by_location {
             for declared in declared_types {
                 let Some(key) = declared.ty.definition_key() else {
+                    let interface = described_location(location, declarations, externals);
                     errors.push(SchemaError::NotNamedType {
-                        interface: describe(location),
+                        interface,
                         rust_type: declared.rust_name,
                     });
                     continue;
@@ -759,10 +858,12 @@ impl<'schema> Placement<'schema> {
                 match owners.entry(key) {
                     Entry::Occupied(first_declaration) => {
                         let first_location = first_declaration.get().location;
+                        let first = described_location(first_location, declarations, externals);
+                        let second = described_location(location, declarations, externals);
                         errors.push(SchemaError::DuplicateDeclaration {
                             rust_type: key.rust_name(),
-                            first: describe(first_location),
-                            second: describe(location),
+                            first,
+                            second,
                         });
                     }
                     Entry::Vacant(unclaimed) => {
@@ -824,10 +925,11 @@ impl<'schema> Placement<'schema> {
                     );
                 }
                 Some(positions) => {
-                    let interface_names = positions
-                        .iter()
-                        .map(|position| format!("`{}`", declarations[*position].name))
-                        .collect();
+                    let mut interface_names = Vec::with_capacity(positions.len());
+                    for position in positions {
+                        let interface_name = format!("`{}`", declarations[*position].name);
+                        interface_names.push(interface_name);
+                    }
                     errors.push(SchemaError::AmbiguousPlacement {
                         rust_type: key.rust_name(),
                         interfaces: interface_names,
@@ -888,9 +990,14 @@ impl<'schema> Placement<'schema> {
         //    no owner and takes none.
         for (key, rust_type, given_names) in names_by_type {
             let [name] = given_names.as_slice() else {
+                let mut quoted_names = Vec::with_capacity(given_names.len());
+                for name in &given_names {
+                    let quoted_name = format!("`{name}`");
+                    quoted_names.push(quoted_name);
+                }
                 errors.push(SchemaError::ConflictingNames {
                     rust_type,
-                    names: given_names.iter().map(|name| format!("`{name}`")).collect(),
+                    names: quoted_names,
                 });
                 continue;
             };
@@ -1061,11 +1168,11 @@ impl<'schema> Names<'schema> {
     /// Returns the declared name, or the default from the type's own
     /// definition.
     fn name_of(&self, key: TypeKey) -> &'schema str {
-        let declared_name = self
-            .placement
-            .owners
-            .get(&key)
-            .and_then(|owner| owner.declared_name);
+        let owner = self.placement.owners.get(&key);
+        let declared_name = match owner {
+            Some(owner) => owner.declared_name,
+            None => None,
+        };
         match declared_name {
             Some(declared_name) => declared_name,
             None => self.graph.definition(key).name(),
@@ -1086,16 +1193,17 @@ impl<'schema> Names<'schema> {
         kind: FunctionKind,
         rust_path: &'static str,
     ) -> ResolvedFunction {
-        let params = function
-            .params
-            .iter()
-            .map(|param| ResolvedParam {
+        let mut params = Vec::with_capacity(function.params.len());
+        for param in &function.params {
+            let ty = self.expression(&param.ty);
+            let resolved_param = ResolvedParam {
                 name: param.name,
-                ty: self.expression(&param.ty),
+                ty,
                 reflected: param.ty.clone(),
                 by_reference: param.by_reference,
-            })
-            .collect();
+            };
+            params.push(resolved_param);
+        }
         let result = if function.result.is_unit() {
             None
         } else {
@@ -1114,11 +1222,12 @@ impl<'schema> Names<'schema> {
 
     /// Returns the name of every type that has an owning interface.
     fn type_names(&self) -> HashMap<TypeKey, String> {
-        self.placement
-            .owners
-            .keys()
-            .map(|key| (*key, self.name_of(*key).to_owned()))
-            .collect()
+        let mut type_names = HashMap::with_capacity(self.placement.owners.len());
+        for key in self.placement.owners.keys() {
+            let name = self.name_of(*key);
+            type_names.insert(*key, name.to_owned());
+        }
+        type_names
     }
 }
 
@@ -1248,11 +1357,14 @@ impl InterfaceScope<'_, '_> {
             if self.names.placement.location(*key) != Some(here) {
                 continue;
             }
-            let declared_methods = declaration
+            let declared = declaration
                 .declared
                 .iter()
-                .find(|declared| declared.ty.definition_key() == Some(*key))
-                .map_or(&[][..], |declared| declared.methods.as_slice());
+                .find(|declared| declared.ty.definition_key() == Some(*key));
+            let declared_methods: &[DeclaredMethod] = match declared {
+                Some(declared) => &declared.methods,
+                None => &[],
+            };
             self.define(*key, definition, declared_methods);
         }
         // 2. Imports.
@@ -1315,14 +1427,15 @@ impl InterfaceScope<'_, '_> {
                 Body::Record(resolved_fields)
             }
             TypeDefKind::Enum(cases) => {
-                let resolved_cases = cases
-                    .iter()
-                    .map(|case| ResolvedCase {
+                let mut resolved_cases = Vec::with_capacity(cases.len());
+                for case in cases {
+                    let resolved_case = ResolvedCase {
                         name: case.name,
                         docs: case.docs,
                         payload: None,
-                    })
-                    .collect();
+                    };
+                    resolved_cases.push(resolved_case);
+                }
                 Body::Enum(resolved_cases)
             }
             TypeDefKind::Resource => {
@@ -1450,28 +1563,18 @@ impl InterfaceScope<'_, '_> {
         declarations: &[InterfaceDeclaration],
         externals: &[ExternalInterfaceDeclaration],
     ) -> Vec<Use> {
-        let source_of = |location: Location| match location {
-            Location::Local(owner_position) => {
-                Escaped(&declarations[owner_position].name).to_string()
-            }
-            Location::External(owner_position) => externals[owner_position].path.clone(),
-        };
-
         let mut imported_names: BTreeMap<Location, BTreeSet<&str>> = BTreeMap::new();
         for (key, location) in &self.names.placement.imports[position] {
             let name = self.names.name_of(*key);
-            let origin = format!(
-                "`{}` imported from interface `{}`",
-                key.rust_name(),
-                source_of(*location)
-            );
+            let source = use_source(*location, declarations, externals);
+            let origin = format!("`{}` imported from interface `{source}`", key.rust_name());
             self.namespace.claim(name, origin);
             imported_names.entry(*location).or_default().insert(name);
         }
 
         let mut uses = Vec::with_capacity(imported_names.len());
         for (location, sorted_names) in imported_names {
-            let source = source_of(location);
+            let source = use_source(location, declarations, externals);
             let interface = match location {
                 Location::Local(owner_position) => Some(owner_position),
                 Location::External(_) => None,
@@ -1492,16 +1595,32 @@ impl InterfaceScope<'_, '_> {
     }
 }
 
+/// Returns the interface at `location` as a `use` line names it: a local
+/// interface by its escaped name, an external one by its path.
+fn use_source(
+    location: Location,
+    declarations: &[InterfaceDeclaration],
+    externals: &[ExternalInterfaceDeclaration],
+) -> String {
+    match location {
+        Location::Local(owner_position) => Escaped(&declarations[owner_position].name).to_string(),
+        Location::External(owner_position) => externals[owner_position].path.clone(),
+    }
+}
+
 /// Resolves `fields` with their types written as WIT source text.
 fn resolve_fields(fields: &[Field], names: &Names<'_>) -> Vec<ResolvedField> {
-    fields
-        .iter()
-        .map(|field| ResolvedField {
+    let mut resolved_fields = Vec::with_capacity(fields.len());
+    for field in fields {
+        let ty = names.expression(&field.ty);
+        let resolved_field = ResolvedField {
             name: field.name,
             docs: field.docs,
-            ty: names.expression(&field.ty),
-        })
-        .collect()
+            ty,
+        };
+        resolved_fields.push(resolved_field);
+    }
+    resolved_fields
 }
 
 /// The names of one interface and what claims each of them.

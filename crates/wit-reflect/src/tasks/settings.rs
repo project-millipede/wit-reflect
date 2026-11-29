@@ -108,17 +108,26 @@ impl Settings {
     ///
     /// Output paths are resolved against the manifest's directory.
     pub(super) fn read(manifest: &Path) -> Result<Self, SettingsError> {
-        let manifest_text = fs::read_to_string(manifest).map_err(|source| SettingsError::Read {
-            manifest: manifest.to_owned(),
-            source,
-        })?;
-        let manifest_table: Table =
-            manifest_text
-                .parse()
-                .map_err(|source| SettingsError::Syntax {
+        let read_result = fs::read_to_string(manifest);
+        let manifest_text = match read_result {
+            Ok(manifest_text) => manifest_text,
+            Err(source) => {
+                return Err(SettingsError::Read {
                     manifest: manifest.to_owned(),
                     source,
-                })?;
+                });
+            }
+        };
+        let parse_result = manifest_text.parse::<Table>();
+        let manifest_table = match parse_result {
+            Ok(manifest_table) => manifest_table,
+            Err(source) => {
+                return Err(SettingsError::Syntax {
+                    manifest: manifest.to_owned(),
+                    source,
+                });
+            }
+        };
         let settings_table = take_settings_table(manifest_table);
         let Some(settings_table) = settings_table else {
             return Err(SettingsError::Missing {
@@ -127,10 +136,14 @@ impl Settings {
         };
 
         let directory = manifest.parent().unwrap_or(Path::new(""));
-        Self::parse(settings_table, directory).map_err(|problems| SettingsError::Invalid {
-            manifest: manifest.to_owned(),
-            problems,
-        })
+        let parse_result = Self::parse(settings_table, directory);
+        match parse_result {
+            Ok(settings) => Ok(settings),
+            Err(problems) => Err(SettingsError::Invalid {
+                manifest: manifest.to_owned(),
+                problems,
+            }),
+        }
     }
 
     /// Parses the settings table; output paths are resolved against
@@ -147,16 +160,21 @@ impl Settings {
         // 1. The top-level keys.
         let mut entries = Entries::of(table, "the settings", &mut problems);
 
-        let package = entries.required_string("package").and_then(|text| {
-            let parse_result = text.parse::<PackageName>();
-            match parse_result {
-                Ok(package) => Some(package),
-                Err(error) => {
-                    entries.report(format!("`package` is not a package name: {error}"));
-                    None
+        let package_text = entries.required_string("package");
+        let package = match package_text {
+            Some(package_text) => {
+                let parse_result = package_text.parse::<PackageName>();
+                match parse_result {
+                    Ok(package) => Some(package),
+                    Err(error) => {
+                        let problem = format!("`package` is not a package name: {error}");
+                        entries.report(problem);
+                        None
+                    }
                 }
             }
-        });
+            None => None,
+        };
         let world = entries.required_string("world");
         let imports = entries.strings("imports");
         let export_values = entries.array("exports");

@@ -27,23 +27,36 @@ impl FromStr for PackageName {
     type Err = PackageNameError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let invalid = |reason| PackageNameError {
-            input: input.to_owned(),
-            reason,
-        };
-
         let (path, version_text) = split_version(input);
         let Some((namespace, name)) = path.split_once(':') else {
-            return Err(invalid(Reason::MissingNamespace));
+            let error = PackageNameError::new(input, Reason::MissingNamespace);
+            return Err(error);
         };
-        identifier::validate(namespace).map_err(|error| invalid(Reason::Namespace(error)))?;
-        identifier::validate(name).map_err(|error| invalid(Reason::Name(error)))?;
+        let namespace_check = identifier::validate(namespace);
+        if let Err(error) = namespace_check {
+            let reason = Reason::Namespace(error);
+            let error = PackageNameError::new(input, reason);
+            return Err(error);
+        }
+        let name_check = identifier::validate(name);
+        if let Err(error) = name_check {
+            let reason = Reason::Name(error);
+            let error = PackageNameError::new(input, reason);
+            return Err(error);
+        }
 
         let version = match version_text {
             Some(version_text) => {
-                let parsed_version = semver::Version::parse(version_text)
-                    .map_err(|error| invalid(Reason::Version(error.to_string())))?;
-                Some(parsed_version)
+                let parse_result = semver::Version::parse(version_text);
+                match parse_result {
+                    Ok(parsed_version) => Some(parsed_version),
+                    Err(error) => {
+                        let message = error.to_string();
+                        let reason = Reason::Version(message);
+                        let error = PackageNameError::new(input, reason);
+                        return Err(error);
+                    }
+                }
             }
             None => None,
         };
@@ -110,8 +123,11 @@ pub(crate) fn validate_interface_path(path: &str) -> Result<(), String> {
     let Some((package_text, interface)) = unversioned_path.split_once('/') else {
         return Err("it does not follow `namespace:package/interface`".to_owned());
     };
-    identifier::validate(interface)
-        .map_err(|error| format!("the interface is not a WIT identifier: {error}"))?;
+    let interface_check = identifier::validate(interface);
+    if let Err(error) = interface_check {
+        let message = format!("the interface is not a WIT identifier: {error}");
+        return Err(message);
+    }
 
     // The package part follows the package-name grammar, version included.
     let package_text = match version_text {
@@ -141,6 +157,17 @@ fn split_version(text: &str) -> (&str, Option<&str>) {
 pub struct PackageNameError {
     input: String,
     reason: Reason,
+}
+
+impl PackageNameError {
+    /// Creates the error for the text `input`, which is no package name for
+    /// `reason`.
+    fn new(input: &str, reason: Reason) -> Self {
+        Self {
+            input: input.to_owned(),
+            reason,
+        }
+    }
 }
 
 /// Which part of a package name is invalid, and why.

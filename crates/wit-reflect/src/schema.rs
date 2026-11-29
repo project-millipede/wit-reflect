@@ -336,19 +336,25 @@ impl Schema {
     /// type's default name.
     #[cfg(all(feature = "tasks", not(target_family = "wasm")))]
     pub(crate) fn types_named(&self, name: &str) -> Vec<Type> {
-        let declared_names = self
-            .interfaces
-            .iter()
-            .flat_map(|interface| &interface.declared)
-            .filter_map(|declared| Some((&declared.ty, declared.name.as_deref()?)));
-        let given_names = self
-            .names
-            .iter()
-            .map(|declared| (&declared.ty, declared.name.as_str()));
-        let explicit_names: Vec<(TypeKey, &str)> = declared_names
-            .chain(given_names)
-            .filter_map(|(ty, given_name)| Some((ty.definition_key()?, given_name)))
-            .collect();
+        // The names given explicitly: by an interface first, then apart from one.
+        let mut explicit_names: Vec<(TypeKey, &str)> = Vec::new();
+        for interface in &self.interfaces {
+            for declared in &interface.declared {
+                let Some(given_name) = declared.name.as_deref() else {
+                    continue;
+                };
+                let Some(key) = declared.ty.definition_key() else {
+                    continue;
+                };
+                explicit_names.push((key, given_name));
+            }
+        }
+        for declared in &self.names {
+            let Some(key) = declared.ty.definition_key() else {
+                continue;
+            };
+            explicit_names.push((key, declared.name.as_str()));
+        }
 
         let mut types = Vec::new();
         for (key, definition) in self.graph.definitions() {
@@ -357,7 +363,8 @@ impl Schema {
                 .find(|(named_key, _)| named_key == key)
                 .map(|(_, given_name)| *given_name);
             if explicit_name.unwrap_or(definition.name()) == name {
-                types.push(self.graph.reference(*key));
+                let reference = self.graph.reference(*key);
+                types.push(reference);
             }
         }
         types

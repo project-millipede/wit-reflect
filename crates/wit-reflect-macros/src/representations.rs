@@ -135,15 +135,15 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         name,
         groups,
     } = &declaration;
-    let implementations = groups
-        .iter()
-        .flat_map(|group| &group.entries)
-        .flat_map(|entry| {
-            entry
-                .foreign
-                .iter()
-                .map(move |foreign| implementation(name, foreign, entry))
-        });
+    let mut implementations = Vec::new();
+    for group in groups {
+        for entry in &group.entries {
+            for foreign in &entry.foreign {
+                let implementation = implementation(name, foreign, entry);
+                implementations.push(implementation);
+            }
+        }
+    }
     Ok(quote! {
         #(#attributes)*
         #[derive(Clone, Copy, Debug)]

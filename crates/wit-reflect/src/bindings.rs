@@ -139,11 +139,12 @@ impl ResolvedPackage {
     /// contains: those it imports or exports, and those they `use` types from,
     /// in declaration order.
     fn reached_interfaces(&self, world: &World) -> BTreeSet<usize> {
-        let mut pending: Vec<usize> = world
-            .items
-            .iter()
-            .filter_map(|item| item.interface)
-            .collect();
+        let mut pending: Vec<usize> = Vec::new();
+        for item in &world.items {
+            if let Some(position) = item.interface {
+                pending.push(position);
+            }
+        }
         let mut reached = BTreeSet::new();
         while let Some(position) = pending.pop() {
             if !reached.insert(position) {

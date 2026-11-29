@@ -232,7 +232,10 @@ impl<'input> Crossing<'input> {
         }
         match shape {
             Shape::Record(fields) if fields.iter().all(FieldPlan::is_stored_as_declared) => {
-                let field_types = fields.iter().map(|field| &field.field.ty).collect();
+                let mut field_types = Vec::with_capacity(fields.len());
+                for field in fields {
+                    field_types.push(&field.field.ty);
+                }
                 Self::Plain(field_types)
             }
             Shape::Enum(cases) if cases.iter().all(CasePlan::is_plain_unit) => {
@@ -323,7 +326,9 @@ impl<'input> Crossing<'input> {
             }> as #lower::Answer>::Passage
         };
         // Unchanged only if every field type is, too.
-        let passage = field_types.iter().rev().fold(usable, |rest, field_type| {
+        let mut passage = usable;
+        let field_types_from_last = field_types.iter().rev();
+        for field_type in field_types_from_last {
             let field_passage = match map {
                 Some(map) => {
                     let selection = selection(map, field_type, runtime);
@@ -331,8 +336,8 @@ impl<'input> Crossing<'input> {
                 }
                 None => quote! { <#field_type as #lower::Lower>::Passage },
             };
-            quote! { <#field_passage as #lower::Passage>::And<#rest> }
-        });
+            passage = quote! { <#field_passage as #lower::Passage>::And<#passage> };
+        }
         // 4. and 5. The members that follow the passage, and the identity
         // assembly.
         CrossingCode {
@@ -393,15 +398,16 @@ pub(crate) fn reject_lifetimes(generics: &Generics, errors: &mut Errors) {
 /// overflow while evaluating the parts. Recursion through another type is not
 /// visible here and is still reported that way.
 fn reject_self_reference(input: &DeriveInput, errors: &mut Errors) {
-    let fields: Vec<&Field> = match &input.data {
-        Data::Struct(data) => data.fields.iter().collect(),
-        Data::Enum(data) => data
-            .variants
-            .iter()
-            .flat_map(|variant| variant.fields.iter())
-            .collect(),
-        Data::Union(_) => Vec::new(),
-    };
+    let mut fields: Vec<&Field> = Vec::new();
+    match &input.data {
+        Data::Struct(data) => fields.extend(&data.fields),
+        Data::Enum(data) => {
+            for variant in &data.variants {
+                fields.extend(&variant.fields);
+            }
+        }
+        Data::Union(_) => {}
+    }
     for field in fields {
         let type_tokens = field.ty.to_token_stream();
         if names_item(type_tokens, &input.ident) {
@@ -428,11 +434,6 @@ fn reject_self_reference(input: &DeriveInput, errors: &mut Errors) {
 /// ```
 fn names_item(tokens: TokenStream, item: &Ident) -> bool {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
-    let is_path_separator = |position: Option<usize>| {
-        position
-            .and_then(|position| trees.get(position))
-            .is_some_and(|tree| matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ':'))
-    };
 
     for (position, tree) in trees.iter().enumerate() {
         match tree {
@@ -442,8 +443,10 @@ fn names_item(tokens: TokenStream, item: &Ident) -> bool {
                 }
             }
             TokenTree::Ident(ident) => {
-                let is_qualified = is_path_separator(position.checked_sub(1))
-                    || is_path_separator(position.checked_add(1));
+                let previous_position = position.checked_sub(1);
+                let next_position = position.checked_add(1);
+                let is_qualified = is_path_separator(&trees, previous_position)
+                    || is_path_separator(&trees, next_position);
                 if !is_qualified && (ident == item || ident == "Self") {
                     return true;
                 }
@@ -452,6 +455,18 @@ fn names_item(tokens: TokenStream, item: &Ident) -> bool {
         }
     }
     false
+}
+
+/// Returns whether the token at `position` is a `:`, one half of the `::` that
+/// separates the segments of a path. No position is no separator.
+fn is_path_separator(trees: &[TokenTree], position: Option<usize>) -> bool {
+    let Some(position) = position else {
+        return false;
+    };
+    let Some(tree) = trees.get(position) else {
+        return false;
+    };
+    matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ':')
 }
 
 /// Returns `generics` with `bound` required of every type parameter.
@@ -564,19 +579,23 @@ impl<'input> Shape<'input> {
 
     /// Routes every field without a rule through `map`.
     fn look_up_in(&mut self, map: &Path) {
-        let fields: Vec<&mut FieldPlan<'input>> = match self {
-            Self::Record(fields) => fields.iter_mut().collect(),
-            Self::Transparent(field) => vec![field],
-            Self::Enum(cases) => cases
-                .iter_mut()
-                .flat_map(|case| match &mut case.payload {
-                    CasePayload::Unit => Vec::new(),
-                    CasePayload::Tuple(fields) | CasePayload::Record { fields, .. } => {
-                        fields.iter_mut().collect()
+        let mut fields: Vec<&mut FieldPlan<'input>> = Vec::new();
+        match self {
+            Self::Record(record_fields) => fields.extend(record_fields),
+            Self::Transparent(field) => fields.push(field),
+            Self::Enum(cases) => {
+                for case in cases {
+                    match &mut case.payload {
+                        CasePayload::Unit => {}
+                        CasePayload::Tuple(case_fields)
+                        | CasePayload::Record {
+                            fields: case_fields,
+                            ..
+                        } => fields.extend(case_fields),
                     }
-                })
-                .collect(),
-        };
+                }
+            }
+        }
         for field in fields {
             if field.rule.is_none() {
                 field.map = Some(map.clone());
@@ -688,11 +707,11 @@ impl<'input> Shape<'input> {
             (true, None) | (false, Some(_)) => {}
         }
 
-        let case_plans = data
-            .variants
-            .iter()
-            .map(|variant| CasePlan::plan(variant, errors))
-            .collect();
+        let mut case_plans = Vec::with_capacity(data.variants.len());
+        for variant in &data.variants {
+            let case_plan = CasePlan::plan(variant, errors);
+            case_plans.push(case_plan);
+        }
         Some(Self::Enum(case_plans))
     }
 
@@ -748,7 +767,13 @@ impl<'input> Shape<'input> {
                     part_values.push(field_value);
                 }
 
-                let field_computations = fields.iter().filter_map(|field| field.computation(whole));
+                let mut field_computations = Vec::new();
+                for field in fields {
+                    let computation = field.computation(whole);
+                    if let Some(computation) = computation {
+                        field_computations.push(computation);
+                    }
+                }
                 let patterns = fields.iter().map(FieldPlan::named_pattern);
                 let part_list_type = nested_list(&part_types);
                 let part_list = nested_list(&part_values);
@@ -983,10 +1008,12 @@ fn exported_fields<'plans, 'input>(
 /// []        -> ()
 /// ```
 fn nested_list(items: &[TokenStream]) -> TokenStream {
-    items
-        .iter()
-        .rev()
-        .fold(quote! { () }, |rest, item| quote! { (#item, #rest) })
+    let mut list = quote! { () };
+    let items_from_last = items.iter().rev();
+    for item in items_from_last {
+        list = quote! { (#item, #list) };
+    }
+    list
 }
 
 /// Applies the item's `skip(…)` list: each field it names is not exported.
@@ -1022,12 +1049,13 @@ fn plan_named_fields<'input>(
     site: FieldSite,
     errors: &mut Errors,
 ) -> Vec<FieldPlan<'input>> {
-    fields
-        .named
-        .iter()
-        .enumerate()
-        .map(|(position, field)| FieldPlan::plan(field, position, site, errors))
-        .collect()
+    let mut field_plans = Vec::with_capacity(fields.named.len());
+    let numbered_fields = fields.named.iter().enumerate();
+    for (position, field) in numbered_fields {
+        let field_plan = FieldPlan::plan(field, position, site, errors);
+        field_plans.push(field_plan);
+    }
+    field_plans
 }
 
 /// Returns `Field::new(..)` expressions for the exported fields, in order.
@@ -1045,23 +1073,22 @@ fn record_field_definitions(fields: &[FieldPlan<'_>], runtime: &Path) -> Vec<Tok
 
 /// Returns `Field::new(..)` expressions for the container's computed fields.
 fn computed_field_definitions(container: &ContainerAttributes, runtime: &Path) -> Vec<TokenStream> {
-    container
-        .computed_fields
-        .iter()
-        .map(|computed_field| {
-            let ComputedField {
-                name,
-                wire_type,
-                function,
-            } = computed_field;
-            quote! {
-                #runtime::Field::new(
-                    #name,
-                    #runtime::rule::computed::<Self, #wire_type>(#function, graph),
-                )
-            }
-        })
-        .collect()
+    let mut field_definitions = Vec::with_capacity(container.computed_fields.len());
+    for computed_field in &container.computed_fields {
+        let ComputedField {
+            name,
+            wire_type,
+            function,
+        } = computed_field;
+        let field_definition = quote! {
+            #runtime::Field::new(
+                #name,
+                #runtime::rule::computed::<Self, #wire_type>(#function, graph),
+            )
+        };
+        field_definitions.push(field_definition);
+    }
+    field_definitions
 }
 
 impl<'input> FieldPlan<'input> {
@@ -1296,14 +1323,12 @@ impl<'input> CasePlan<'input> {
                         "an empty tuple variant carries nothing; write a unit variant",
                     );
                 }
-                let field_plans = fields
-                    .unnamed
-                    .iter()
-                    .enumerate()
-                    .map(|(position, field)| {
-                        FieldPlan::plan(field, position, FieldSite::Unnamed, errors)
-                    })
-                    .collect();
+                let mut field_plans = Vec::with_capacity(fields.unnamed.len());
+                let numbered_fields = fields.unnamed.iter().enumerate();
+                for (position, field) in numbered_fields {
+                    let field_plan = FieldPlan::plan(field, position, FieldSite::Unnamed, errors);
+                    field_plans.push(field_plan);
+                }
                 CasePayload::Tuple(field_plans)
             }
             Fields::Unit => {
@@ -1337,10 +1362,11 @@ impl<'input> CasePlan<'input> {
         let payload = match &self.payload {
             CasePayload::Unit => quote! { #runtime::Payload::None },
             CasePayload::Tuple(fields) => {
-                let element_types: Vec<TokenStream> = fields
-                    .iter()
-                    .map(|field| field.reflection(runtime))
-                    .collect();
+                let mut element_types = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let element_type = field.reflection(runtime);
+                    element_types.push(element_type);
+                }
                 match element_types.as_slice() {
                     [only_type] => quote! { #runtime::Payload::Type(#only_type) },
                     _ => quote! {
@@ -1376,10 +1402,11 @@ impl<'input> CasePlan<'input> {
         match &self.payload {
             CasePayload::Unit => quote! { () },
             CasePayload::Tuple(fields) => {
-                let element_parts: Vec<TokenStream> = fields
-                    .iter()
-                    .map(|field| field.parts_type(runtime))
-                    .collect();
+                let mut element_parts = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let element_part = field.parts_type(runtime);
+                    element_parts.push(element_part);
+                }
                 match element_parts.as_slice() {
                     [only_part] => only_part.clone(),
                     _ => quote! { (#(#element_parts,)*) },
@@ -1406,8 +1433,11 @@ impl<'input> CasePlan<'input> {
             CasePayload::Unit => (quote! { Self::#case }, quote! { () }),
             CasePayload::Tuple(fields) => {
                 let patterns = fields.iter().map(FieldPlan::unnamed_pattern);
-                let element_values: Vec<TokenStream> =
-                    fields.iter().map(|field| field.lowered(runtime)).collect();
+                let mut element_values = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let element_value = field.lowered(runtime);
+                    element_values.push(element_value);
+                }
                 let payload_parts = match element_values.as_slice() {
                     [only_value] => only_value.clone(),
                     _ => quote! { (#(#element_values,)*) },
@@ -1461,11 +1491,13 @@ fn remote_conversion(input: &DeriveInput, remote: &Path, errors: &mut Errors) ->
 
     let conversion = match &input.data {
         Data::Enum(data) => {
-            let arms = data.variants.iter().map(|variant| {
+            let mut arms = Vec::with_capacity(data.variants.len());
+            for variant in &data.variants {
                 let case = &variant.ident;
                 let shape = moved_fields(&variant.fields);
-                quote! { #remote::#case #shape => Self::#case #shape }
-            });
+                let arm = quote! { #remote::#case #shape => Self::#case #shape };
+                arms.push(arm);
+            }
             quote! {
                 match foreign {
                     #(#arms,)*
@@ -1499,12 +1531,18 @@ fn remote_conversion(input: &DeriveInput, remote: &Path, errors: &mut Errors) ->
 fn moved_fields(fields: &Fields) -> TokenStream {
     match fields {
         Fields::Named(fields) => {
-            let names = fields.named.iter().map(|field| &field.ident);
+            let mut names = Vec::with_capacity(fields.named.len());
+            for field in &fields.named {
+                names.push(&field.ident);
+            }
             quote! { { #(#names),* } }
         }
         Fields::Unnamed(fields) => {
-            let bindings =
-                (0..fields.unnamed.len()).map(|position| format_ident!("field_{position}"));
+            let mut bindings = Vec::with_capacity(fields.unnamed.len());
+            for position in 0..fields.unnamed.len() {
+                let binding = format_ident!("field_{position}");
+                bindings.push(binding);
+            }
             quote! { ( #(#bindings),* ) }
         }
         Fields::Unit => TokenStream::new(),

@@ -35,22 +35,29 @@ fn record_assembly(ident: &Ident, data: &DataStruct) -> Option<TokenStream> {
     };
     let lower = quote! { ::wit_reflect::lower };
 
-    let field_names: Vec<&Option<Ident>> = fields.named.iter().map(|field| &field.ident).collect();
-    let field_types = fields.named.iter().map(|field| &field.ty);
-    let part_parameters: Vec<Ident> = (0..field_names.len())
-        .map(|position| format_ident!("Parts{position}"))
-        .collect();
-    let part_variables: Vec<Ident> = (0..field_names.len())
-        .map(|position| format_ident!("parts_{position}"))
-        .collect();
-    let part_list_type = part_parameters.iter().rev().fold(
-        quote! { () },
-        |rest, parameter| quote! { (#parameter, #rest) },
-    );
-    let part_list_pattern = part_variables.iter().rev().fold(
-        quote! { () },
-        |rest, variable| quote! { (#variable, #rest) },
-    );
+    let field_count = fields.named.len();
+    let mut field_names = Vec::with_capacity(field_count);
+    let mut field_types = Vec::with_capacity(field_count);
+    let mut part_parameters = Vec::with_capacity(field_count);
+    let mut part_variables = Vec::with_capacity(field_count);
+    let numbered_fields = fields.named.iter().enumerate();
+    for (position, field) in numbered_fields {
+        field_names.push(&field.ident);
+        field_types.push(&field.ty);
+        let part_parameter = format_ident!("Parts{position}");
+        part_parameters.push(part_parameter);
+        let part_variable = format_ident!("parts_{position}");
+        part_variables.push(part_variable);
+    }
+    let mut part_list_type = quote! { () };
+    let mut part_list_pattern = quote! { () };
+    let positions_from_last = (0..field_count).rev();
+    for position in positions_from_last {
+        let parameter = &part_parameters[position];
+        part_list_type = quote! { (#parameter, #part_list_type) };
+        let variable = &part_variables[position];
+        part_list_pattern = quote! { (#variable, #part_list_pattern) };
+    }
 
     Some(quote! {
         #[automatically_derived]
@@ -81,13 +88,16 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
     let lower = quote! { ::wit_reflect::lower };
 
     // 1. The choice type.
-    let part_parameters: Vec<Ident> = (0..data.variants.len())
-        .map(|position| format_ident!("Parts{position}"))
-        .collect();
-    let choice_type = part_parameters.iter().rev().fold(
-        quote! { #lower::Never },
-        |later_cases, parameter| quote! { #lower::Either<#parameter, #later_cases> },
-    );
+    let mut part_parameters: Vec<Ident> = Vec::with_capacity(data.variants.len());
+    for position in 0..data.variants.len() {
+        let part_parameter = format_ident!("Parts{position}");
+        part_parameters.push(part_parameter);
+    }
+    let mut choice_type = quote! { #lower::Never };
+    let parameters_from_last = part_parameters.iter().rev();
+    for parameter in parameters_from_last {
+        choice_type = quote! { #lower::Either<#parameter, #choice_type> };
+    }
 
     // 2. A bound and an arm for each case.
     let mut bounds = Vec::with_capacity(data.variants.len());

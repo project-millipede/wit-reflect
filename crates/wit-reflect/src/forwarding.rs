@@ -375,14 +375,13 @@ impl<'package> Renderer<'package> {
     /// each of its resources. An interface of types only needs no
     /// implementation.
     fn interface(&mut self, module: &str, interface: &Interface) {
-        let resources: Vec<(&Definition, &[ResolvedFunction])> = interface
-            .definitions
-            .iter()
-            .filter_map(|definition| match &definition.body {
-                Body::Resource(functions) => Some((definition, functions.as_slice())),
-                _ => None,
-            })
-            .collect();
+        let mut resources: Vec<(&Definition, &[ResolvedFunction])> = Vec::new();
+        for definition in &interface.definitions {
+            if let Body::Resource(functions) = &definition.body {
+                let resource = (definition, functions.as_slice());
+                resources.push(resource);
+            }
+        }
         if resources.is_empty() && interface.functions.is_empty() {
             return;
         }
@@ -435,7 +434,10 @@ impl<'package> Renderer<'package> {
     /// Returns the cell type registered for a resource, or `None` after
     /// reporting that its Rust type is unknown.
     fn resource_cell(&mut self, resource: &Definition) -> Option<String> {
-        let rust_type = resource.key.and_then(|key| self.resource_types.get(&key));
+        let rust_type = match resource.key {
+            Some(key) => self.resource_types.get(&key),
+            None => None,
+        };
         match rust_type {
             Some(rust_type) => Some(format!("{RESOURCE_CELL}<{rust_type}>")),
             None => {
@@ -644,10 +646,11 @@ impl<'package> Renderer<'package> {
                 self.binding_type(err, module)
             ),
             Type::Tuple(elements) => {
-                let element_types: Vec<String> = elements
-                    .iter()
-                    .map(|element| self.binding_type(element, module))
-                    .collect();
+                let mut element_types = Vec::with_capacity(elements.len());
+                for element in elements {
+                    let element_type = self.binding_type(element, module);
+                    element_types.push(element_type);
+                }
                 match element_types.as_slice() {
                     [only_type] => format!("({only_type},)"),
                     _ => format!("({})", element_types.join(", ")),

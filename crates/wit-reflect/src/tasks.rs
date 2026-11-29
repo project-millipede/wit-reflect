@@ -104,7 +104,7 @@ pub enum TaskError {
     /// Committed files differ from what the declarations generate.
     #[error(
         "generated contract files are stale: {}; review the change, then regenerate them",
-        .paths.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+        listed_paths(.paths)
     )]
     Stale {
         /// The files that differ or are missing.
@@ -129,9 +129,17 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
             continue;
         }
         if let Some(directory) = file.path.parent() {
-            fs::create_dir_all(directory).map_err(|source| file.error("write", source))?;
+            let created = fs::create_dir_all(directory);
+            if let Err(source) = created {
+                let error = file.error("write", source);
+                return Err(error);
+            }
         }
-        fs::write(&file.path, &file.contents).map_err(|source| file.error("write", source))?;
+        let written = fs::write(&file.path, &file.contents);
+        if let Err(source) = written {
+            let error = file.error("write", source);
+            return Err(error);
+        }
         written_paths.push(file.path);
     }
     Ok(written_paths)
@@ -169,17 +177,28 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
 pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let outcome = match arguments.as_slice() {
-        [] => generate(manifest).map(|written_paths| {
-            for path in &written_paths {
-                println!("wrote {}", path.display());
+        [] => {
+            let generated = generate(manifest);
+            match generated {
+                Ok(written_paths) => {
+                    for path in &written_paths {
+                        println!("wrote {}", path.display());
+                    }
+                    if written_paths.is_empty() {
+                        println!("generated contract files are current");
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error),
             }
-            if written_paths.is_empty() {
+        }
+        [flag] if flag == "--check" => {
+            let checked = check(manifest);
+            if checked.is_ok() {
                 println!("generated contract files are current");
             }
-        }),
-        [flag] if flag == "--check" => check(manifest).map(|()| {
-            println!("generated contract files are current");
-        }),
+            checked
+        }
         _ => {
             eprintln!("usage: [--check]");
             return ExitCode::from(2);
@@ -192,6 +211,16 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Returns `paths` separated by `, `, as a message names them.
+fn listed_paths(paths: &[PathBuf]) -> String {
+    let mut names = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path.display().to_string();
+        names.push(name);
+    }
+    names.join(", ")
 }
 
 /// One generated file: where it belongs and what it must contain.
