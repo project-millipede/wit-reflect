@@ -1,0 +1,5 @@
+# The generated contract files are compared byte for byte with what the
+# declarations generate, so their lines end with `\n` on every platform.
+fixtures/session/component/wit/*.wit text eol=lf
+fixtures/session/component/src/bindings.rs text eol=lf
+fixtures/session/component/src/forwarding.rs text eol=lf

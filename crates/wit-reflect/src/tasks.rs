@@ -51,6 +51,17 @@
 //! The three generated files are meant to be committed. [`generate`] rewrites
 //! them. [`check`] changes nothing and fails when one of them differs, so a
 //! contract change is visible in review.
+//!
+//! The files are compared byte for byte, and their lines end with `\n` on
+//! every platform. A checkout that converts line endings, as Git for Windows
+//! does by default, makes every file differ. Keep them as generated with a
+//! `.gitattributes` entry:
+//!
+//! ```text
+//! wit/*.wit          text eol=lf
+//! src/bindings.rs    text eol=lf
+//! src/forwarding.rs  text eol=lf
+//! ```
 
 mod settings;
 
