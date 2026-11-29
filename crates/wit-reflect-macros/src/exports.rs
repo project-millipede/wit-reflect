@@ -21,7 +21,7 @@ use syn::{
     TraitItem, Type, parse_quote,
 };
 
-use crate::attributes::{Errors, parse_value};
+use crate::attributes::{Errors, parse_once};
 use crate::export::reflected_function;
 use crate::names::{companion_ident, public_path, registration, runtime_path};
 
@@ -51,15 +51,15 @@ impl ExportsOptions {
                 options.listed.push(function);
                 Ok(())
             } else if meta.path.is_ident("interface") {
-                let interface = parse_value(&meta)?;
+                let interface = parse_once(options.interface.is_some(), &meta)?;
                 options.interface = Some(interface);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                let public_path = parse_value(&meta)?;
+                let public_path = parse_once(options.public_path.is_some(), &meta)?;
                 options.public_path = Some(public_path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = parse_value(&meta)?;
+                let crate_path = parse_once(options.crate_path.is_some(), &meta)?;
                 options.crate_path = Some(crate_path);
                 Ok(())
             } else {

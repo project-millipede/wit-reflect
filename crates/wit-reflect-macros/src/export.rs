@@ -13,7 +13,7 @@ use syn::{
     ReturnType, Safety, Signature, Type,
 };
 
-use crate::attributes::{Errors, parse_once, parse_value};
+use crate::attributes::{Errors, parse_once};
 use crate::names::{
     companion_ident, kebab_name, public_path, registration, runtime_path, with_docs,
 };
@@ -68,7 +68,7 @@ impl ExportOptions {
         } else if meta.path.is_ident("constructor") {
             self.associate(Association::Constructor, meta)
         } else if meta.path.is_ident("crate") {
-            let crate_path = parse_value(meta)?;
+            let crate_path = parse_once(self.crate_path.is_some(), meta)?;
             self.crate_path = Some(crate_path);
             Ok(())
         } else {

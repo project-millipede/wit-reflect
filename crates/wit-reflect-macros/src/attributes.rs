@@ -136,10 +136,11 @@ impl ContainerAttributes {
                 parsed.interface = Some(interface);
                 Ok(())
             } else if meta.path.is_ident("transparent") {
-                parsed.transparent = Some(meta.path);
+                let transparent = flag_once(parsed.transparent.is_some(), meta)?;
+                parsed.transparent = Some(transparent);
                 Ok(())
             } else if meta.path.is_ident("crate") {
-                let crate_path = parse_value(&meta)?;
+                let crate_path = parse_once(parsed.crate_path.is_some(), &meta)?;
                 parsed.crate_path = Some(crate_path);
                 Ok(())
             } else if meta.path.is_ident("field") {
@@ -169,7 +170,8 @@ impl ContainerAttributes {
                 parsed.remote = Some(remote);
                 Ok(())
             } else if meta.path.is_ident("convert") {
-                parsed.convert = Some(meta.path);
+                let convert = flag_once(parsed.convert.is_some(), meta)?;
+                parsed.convert = Some(convert);
                 Ok(())
             } else if meta.path.is_ident("path") {
                 let public_path = parse_once(parsed.public_path.is_some(), &meta)?;
@@ -239,7 +241,8 @@ impl FieldAttributes {
             }
             if meta.path.is_ident("with") {
                 if with_function.is_some() {
-                    return Err(meta.error("`with` is given more than once"));
+                    let error = repeated_key(&meta);
+                    return Err(error);
                 }
                 let function = parse_value(&meta)?;
                 with_function = Some((function, meta.path));
@@ -364,9 +367,8 @@ pub(crate) fn parse_once<T: Parse>(
     meta: &ParseNestedMeta<'_>,
 ) -> syn::Result<T> {
     if already_given {
-        let key = meta.path.to_token_stream();
-        let message = format!("`{key}` is given more than once");
-        return Err(meta.error(message));
+        let error = repeated_key(meta);
+        return Err(error);
     }
     parse_value(meta)
 }
@@ -377,6 +379,26 @@ pub(crate) fn parse_once<T: Parse>(
 pub(crate) fn parse_value<T: Parse>(meta: &ParseNestedMeta<'_>) -> syn::Result<T> {
     let value_tokens = meta.value()?;
     value_tokens.parse()
+}
+
+/// Returns the flag that `meta` names, such as `transparent`, rejecting a
+/// flag that was `already_given`.
+///
+/// Like [`parse_once`], the caller says whether it holds the flag, and stores
+/// the new one.
+pub(crate) fn flag_once(already_given: bool, meta: ParseNestedMeta<'_>) -> syn::Result<Path> {
+    if already_given {
+        let error = repeated_key(&meta);
+        return Err(error);
+    }
+    Ok(meta.path)
+}
+
+/// Returns the error for a key that is given more than once, at that key.
+fn repeated_key(meta: &ParseNestedMeta<'_>) -> syn::Error {
+    let key = meta.path.to_token_stream();
+    let message = format!("`{key}` is given more than once");
+    meta.error(message)
 }
 
 /// Returns the item's `///` documentation, one line per comment line.
