@@ -113,10 +113,14 @@ fn check_methods(graph: &TypeGraph, declared: &DeclaredType, errors: &mut Vec<Sc
     if declared.methods.is_empty() {
         return;
     }
-    let is_resource = declared.ty.definition_key().is_some_and(|key| {
-        let definition = graph.definition(key);
-        matches!(definition.kind(), TypeDefKind::Resource)
-    });
+    let declared_key = declared.ty.definition_key();
+    let is_resource = match declared_key {
+        Some(key) => {
+            let definition = graph.definition(key);
+            matches!(definition.kind(), TypeDefKind::Resource)
+        }
+        None => false,
+    };
     if !is_resource {
         errors.push(SchemaError::MethodsOnNonResource {
             rust_type: declared.rust_name,
@@ -320,9 +324,8 @@ fn check_members(
 /// Reports a unit type in `ty` outside a `result` side.
 fn check_value_type(owner: &str, ty: &Type, errors: &mut Vec<SchemaError>) {
     if has_misplaced_unit(ty) {
-        errors.push(SchemaError::UnitOutsideResult {
-            subject: format!("`{owner}`"),
-        });
+        let subject = format!("`{owner}`");
+        errors.push(SchemaError::UnitOutsideResult { subject });
     }
 }
 

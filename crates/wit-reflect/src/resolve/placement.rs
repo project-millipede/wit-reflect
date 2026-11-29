@@ -47,12 +47,15 @@ pub(super) fn attach_resource_methods(
         let declaration = find_declaration(&mut declarations, &mut undeclared, resource_key);
         match declaration {
             Some(declaration) => declaration.methods.push(recorded.method.clone()),
-            None => undeclared.push(DeclaredType {
-                rust_name: recorded.rust_name,
-                ty: recorded.resource.clone(),
-                name: None,
-                methods: vec![recorded.method.clone()],
-            }),
+            None => {
+                let methods = vec![recorded.method.clone()];
+                undeclared.push(DeclaredType {
+                    rust_name: recorded.rust_name,
+                    ty: recorded.resource.clone(),
+                    name: None,
+                    methods,
+                });
+            }
         }
     }
 
@@ -312,7 +315,8 @@ impl<'schema> Placement<'schema> {
         let mut imports = Vec::with_capacity(declarations.len());
         let mut reached_locally = HashSet::new();
         let mut reached_by: HashMap<TypeKey, Vec<usize>> = HashMap::new();
-        for (position, declaration) in declarations.iter().enumerate() {
+        let numbered_declarations = declarations.iter().enumerate();
+        for (position, declaration) in numbered_declarations {
             let here = Location::Local(position);
             let mut interface_imports = Vec::new();
             let mut visited = HashSet::new();
@@ -416,7 +420,10 @@ impl<'schema> Placement<'schema> {
             match known_type {
                 Some((_, _, given_names)) if given_names.contains(&name) => {}
                 Some((_, _, given_names)) => given_names.push(name),
-                None => names_by_type.push((key, declared.rust_name, vec![name])),
+                None => {
+                    let given_names = vec![name];
+                    names_by_type.push((key, declared.rust_name, given_names));
+                }
             }
         }
 

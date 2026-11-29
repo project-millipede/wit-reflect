@@ -162,7 +162,8 @@ impl fmt::Display for FileAction {
 /// invalid, if nothing is registered, or if a file cannot be read or written.
 pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
     let mut written_paths = Vec::new();
-    for file in generated_files(manifest.as_ref())? {
+    let files = generated_files(manifest.as_ref())?;
+    for file in files {
         if file.is_current()? {
             continue;
         }
@@ -195,7 +196,8 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
 /// or another [`TaskError`] under the conditions of [`generate`].
 pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     let mut stale_paths = Vec::new();
-    for file in generated_files(manifest.as_ref())? {
+    let files = generated_files(manifest.as_ref())?;
+    for file in files {
         if !file.is_current()? {
             stale_paths.push(file.path);
         }
@@ -265,7 +267,8 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{}", with_causes(&error));
+            let report = with_causes(&error);
+            eprintln!("{report}");
             ExitCode::FAILURE
         }
     }
@@ -400,17 +403,19 @@ fn result_type(function: &FunctionSetting, schema: &Schema) -> Result<Type, Stri
     let type_count = named_types.len();
     let mut remaining_types = named_types.into_iter();
     let first_type = remaining_types.next();
-    match (first_type, type_count) {
-        (Some(only_type), 1) => Ok(only_type),
-        (None, _) => Err(format!(
+    let Some(first_type) = first_type else {
+        return Err(format!(
             "function `{}` returns `{type_name}`, but no registered type has that name",
             function.name
-        )),
-        (Some(_), _) => Err(format!(
+        ));
+    };
+    if type_count != 1 {
+        return Err(format!(
             "function `{}` returns `{type_name}`, which names more than one registered type",
             function.name
-        )),
+        ));
     }
+    Ok(first_type)
 }
 
 /// Exports the function a `function` entry states, with the result

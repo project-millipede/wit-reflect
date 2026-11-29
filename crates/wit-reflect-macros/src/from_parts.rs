@@ -102,7 +102,8 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
     // 2. A bound and an arm for each case.
     let mut bounds = Vec::with_capacity(data.variants.len());
     let mut arms = Vec::with_capacity(data.variants.len());
-    for (position, variant) in data.variants.iter().enumerate() {
+    let numbered_variants = data.variants.iter().enumerate();
+    for (position, variant) in numbered_variants {
         let case = &variant.ident;
         let parameter = &part_parameters[position];
         // `Next(Next(This(parts)))` selects the case at `position`.
@@ -114,20 +115,24 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
         match &variant.fields {
             // A unit case has the part `()`.
             Fields::Unit => {
-                bounds.push(quote! { (): #lower::FromParts<#parameter> });
-                arms.push(quote! {
+                let bound = quote! { (): #lower::FromParts<#parameter> };
+                let arm = quote! {
                     #choice => {
                         let (): () = #lower::FromParts::from_parts(parts);
                         Self::#case
                     }
-                });
+                };
+                bounds.push(bound);
+                arms.push(arm);
             }
             Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
                 let payload_type = &fields.unnamed[0].ty;
-                bounds.push(quote! { #payload_type: #lower::FromParts<#parameter> });
-                arms.push(quote! {
+                let bound = quote! { #payload_type: #lower::FromParts<#parameter> };
+                let arm = quote! {
                     #choice => Self::#case(#lower::FromParts::from_parts(parts))
-                });
+                };
+                bounds.push(bound);
+                arms.push(arm);
             }
             // wit-bindgen generates no other case shape.
             _ => return None,

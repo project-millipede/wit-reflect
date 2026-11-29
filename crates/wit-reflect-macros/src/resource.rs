@@ -29,13 +29,8 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let static_bound = quote! { 'static };
     reject_lifetimes(&input.generics, &mut errors);
     let generics = with_bounds(&input.generics, &static_bound);
-    let registration = interface_registration(
-        input,
-        &container,
-        &runtime,
-        &quote! { resource },
-        &mut errors,
-    );
+    let declare = quote! { resource };
+    let registration = interface_registration(input, &container, &runtime, &declare, &mut errors);
     errors.finish()?;
 
     let ident = &input.ident;

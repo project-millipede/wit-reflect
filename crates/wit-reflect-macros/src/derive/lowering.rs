@@ -38,7 +38,8 @@ impl Shape<'_> {
                     types: mut part_types,
                     values: mut part_values,
                 } = computed;
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_parts_type = field.parts_type(runtime);
                     part_types.push(field_parts_type);
                     let field_value = field.lowered(runtime);
@@ -170,16 +171,20 @@ impl ComputedParts {
         let mut computations = Vec::new();
         let mut types = Vec::new();
         let mut values = Vec::new();
-        for (position, computed_field) in container.computed_fields.iter().enumerate() {
+        let numbered_fields = container.computed_fields.iter().enumerate();
+        for (position, computed_field) in numbered_fields {
             let ComputedField {
                 wire_type,
                 function,
                 ..
             } = computed_field;
             let variable = format_ident!("__wit_computed_{position}");
-            computations.push(quote! { let #variable: #wire_type = (#function)(&#whole); });
-            types.push(quote! { <#wire_type as #runtime::lower::Lower>::Parts });
-            values.push(quote! { #runtime::lower::Lower::lower(#variable) });
+            let computation = quote! { let #variable: #wire_type = (#function)(&#whole); };
+            let parts_type = quote! { <#wire_type as #runtime::lower::Lower>::Parts };
+            let value = quote! { #runtime::lower::Lower::lower(#variable) };
+            computations.push(computation);
+            types.push(parts_type);
+            values.push(value);
         }
         Self {
             computations,
@@ -334,7 +339,8 @@ impl CasePlan<'_> {
             }
             CasePayload::Record { fields, .. } => {
                 let mut field_parts = Vec::new();
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_part = field.parts_type(runtime);
                     field_parts.push(field_part);
                 }
@@ -367,7 +373,8 @@ impl CasePlan<'_> {
             CasePayload::Record { fields, .. } => {
                 let patterns = fields.iter().map(FieldPlan::named_pattern);
                 let mut field_values = Vec::new();
-                for field in exported_fields(fields) {
+                let exported = exported_fields(fields);
+                for field in exported {
                     let field_value = field.lowered(runtime);
                     field_values.push(field_value);
                 }

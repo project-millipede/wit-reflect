@@ -106,16 +106,22 @@ impl ComputedField {
                 Err(entry.error("expected `name`, `into` or `with`"))
             }
         })?;
-        match (name, wire_type, function) {
-            (Some(name), Some(wire_type), Some(function)) => Ok(Self {
-                name,
-                wire_type,
-                function,
-            }),
-            _ => Err(meta.error(
-                "a computed field needs `name = \"…\"`, `into = WireType` and `with = function`",
-            )),
-        }
+        let incomplete =
+            "a computed field needs `name = \"…\"`, `into = WireType` and `with = function`";
+        let Some(name) = name else {
+            return Err(meta.error(incomplete));
+        };
+        let Some(wire_type) = wire_type else {
+            return Err(meta.error(incomplete));
+        };
+        let Some(function) = function else {
+            return Err(meta.error(incomplete));
+        };
+        Ok(Self {
+            name,
+            wire_type,
+            function,
+        })
     }
 }
 
@@ -149,7 +155,8 @@ impl ContainerAttributes {
                 Ok(())
             } else if meta.path.is_ident("display") {
                 let name = parse_value(&meta)?;
-                parsed.computed_fields.push(ComputedField::display(name));
+                let computed_field = ComputedField::display(name);
+                parsed.computed_fields.push(computed_field);
                 Ok(())
             } else if meta.path.is_ident("skip") {
                 meta.parse_nested_meta(|entry| {

@@ -139,7 +139,8 @@ impl<'input> Crossing<'input> {
 
         // 2. A plain type's lowering, used only when it is converted after all.
         let whole = format_ident!("__wit_whole");
-        let Lowering { parts, body } = shape.lowering(container, runtime, &quote! { #whole });
+        let whole_value = quote! { #whole };
+        let Lowering { parts, body } = shape.lowering(container, runtime, &whole_value);
         // 3. The bindings must be able to use the type itself, which no macro
         // can see: `BY_BINDINGS` is the inherent constant if the type is `Clone`
         // and `Debug`, otherwise the default of the imported trait.

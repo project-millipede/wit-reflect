@@ -149,9 +149,14 @@ impl Image {
     /// The subtype's name depends on the image's file type.
     fn subtype_value(&self) -> MachoValue {
         let is_executable = self.file_type.into_inner() == 2;
+        let name = if is_executable {
+            Some("ARM64_ALL".to_owned())
+        } else {
+            None
+        };
         MachoValue {
             value: self.cpu_subtype.into_inner(),
-            name: is_executable.then(|| "ARM64_ALL".to_owned()),
+            name,
         }
     }
 }

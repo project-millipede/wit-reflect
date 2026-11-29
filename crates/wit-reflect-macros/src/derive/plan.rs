@@ -55,7 +55,8 @@ pub(super) fn reject_self_reference(shape: &Shape<'_>, item: &Ident, errors: &mu
 fn names_item(tokens: TokenStream, item: &Ident) -> bool {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
 
-    for (position, tree) in trees.iter().enumerate() {
+    let numbered_trees = trees.iter().enumerate();
+    for (position, tree) in numbered_trees {
         match tree {
             TokenTree::Group(group) => {
                 if names_item(group.stream(), item) {
@@ -279,7 +280,13 @@ impl<'input> Shape<'input> {
         }
 
         let mut fields = data.fields.iter();
-        let (Some(field), None) = (fields.next(), fields.next()) else {
+        let first_field = fields.next();
+        let second_field = fields.next();
+        let only_field = match second_field {
+            Some(_) => None,
+            None => first_field,
+        };
+        let Some(field) = only_field else {
             errors.report(
                 transparent,
                 "`transparent` requires a struct with exactly one field",
@@ -309,18 +316,19 @@ impl<'input> Shape<'input> {
             );
             return None;
         }
-        match (container.computed_fields.is_empty(), &container.cases) {
-            (true, Some(cases)) => errors.report(
+        let has_computed_fields = !container.computed_fields.is_empty();
+        match &container.cases {
+            Some(cases) if !has_computed_fields => errors.report(
                 cases,
                 "`cases` names the field that holds the cases of an enum with computed \
                  fields; this enum has none",
             ),
-            (false, None) => errors.report(
+            None if has_computed_fields => errors.report(
                 &input.ident,
                 "an enum with computed fields is exported as a record; \
                  name the field that holds its cases with `cases = \"…\"`",
             ),
-            (true, None) | (false, Some(_)) => {}
+            Some(_) | None => {}
         }
 
         let mut case_plans = Vec::with_capacity(data.variants.len());
@@ -335,8 +343,14 @@ impl<'input> Shape<'input> {
 /// Returns the fields that are exported, in declaration order.
 pub(super) fn exported_fields<'plans, 'input>(
     fields: &'plans [FieldPlan<'input>],
-) -> impl Iterator<Item = &'plans FieldPlan<'input>> {
-    fields.iter().filter(|field| !field.is_skipped())
+) -> Vec<&'plans FieldPlan<'input>> {
+    let mut exported = Vec::with_capacity(fields.len());
+    for field in fields {
+        if !field.is_skipped() {
+            exported.push(field);
+        }
+    }
+    exported
 }
 
 /// Applies the item's `skip(…)` list: each field it names is not exported.
@@ -387,10 +401,9 @@ impl<'input> FieldPlan<'input> {
     fn plan(field: &'input Field, position: usize, site: FieldSite, errors: &mut Errors) -> Self {
         let attributes = FieldAttributes::parse(&field.attrs, errors);
 
-        let name = match (&field.ident, site) {
-            (Some(ident), FieldSite::StructField | FieldSite::CaseField) => {
-                Some(kebab_name(ident, attributes.name.as_ref()))
-            }
+        let has_own_name = matches!(site, FieldSite::StructField | FieldSite::CaseField);
+        let name = match &field.ident {
+            Some(ident) if has_own_name => Some(kebab_name(ident, attributes.name.as_ref())),
             _ => {
                 if let Some(declared_name) = &attributes.name {
                     errors.report(declared_name, "this field has no WIT name of its own");

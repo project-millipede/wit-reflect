@@ -67,13 +67,15 @@ impl ResolvedPackage {
 
         // 2. The `with` entries.
         let mut mappings = Vec::new();
-        for position in self.reached_interfaces(declared_world) {
+        let reached_positions = self.reached_interfaces(declared_world);
+        for position in reached_positions {
             let interface = &self.interfaces[position];
             let interface_id = self.name.item_id(&interface.name);
             for definition in &interface.definitions {
                 if let Some(owner_path) = definition.owner_path {
                     let type_name = &definition.name;
-                    mappings.push(format!("\"{interface_id}/{type_name}\": {owner_path},"));
+                    let mapping = format!("\"{interface_id}/{type_name}\": {owner_path},");
+                    mappings.push(mapping);
                 }
             }
         }
@@ -90,43 +92,50 @@ impl ResolvedPackage {
             "// determines filled in. Pass it the remaining options, such as `path`.".to_owned(),
         );
         if !mappings.is_empty() {
-            lines.extend(
-                [
-                    "//",
-                    "// Each `with` entry names an owner type that crosses the boundary unchanged:",
-                    "// the bindings use that type instead of defining their own. Its path is the",
-                    "// owner crate's root unless the type declares `#[wit(path = …)]`. To have a",
-                    "// type converted instead, mark it `#[wit(convert)]`.",
-                ]
-                .map(str::to_owned),
-            );
+            let with_explanation = [
+                "//",
+                "// Each `with` entry names an owner type that crosses the boundary unchanged:",
+                "// the bindings use that type instead of defining their own. Its path is the",
+                "// owner crate's root unless the type declares `#[wit(path = …)]`. To have a",
+                "// type converted instead, mark it `#[wit(convert)]`.",
+            ];
+            for line in with_explanation {
+                lines.push(line.to_owned());
+            }
         }
         // 4. The macro.
-        lines.push(String::new());
-        lines.push("macro_rules! generate_bindings {".to_owned());
-        lines.push(format!("{INDENT}($($options:tt)*) => {{"));
         let call_depth = INDENT.repeat(2);
         let option_depth = INDENT.repeat(3);
-        lines.push(format!("{call_depth}::wit_bindgen::generate!({{"));
-        lines.push(format!(
-            "{option_depth}world: \"{}\",",
-            self.name.item_id(world)
-        ));
-        lines.push(format!(
-            "{option_depth}additional_derives: [::wit_reflect::FromParts],"
-        ));
+        let world_id = self.name.item_id(world);
+        let macro_arm = format!("{INDENT}($($options:tt)*) => {{");
+        let generate_call = format!("{call_depth}::wit_bindgen::generate!({{");
+        let world_option = format!("{option_depth}world: \"{world_id}\",");
+        let derives_option =
+            format!("{option_depth}additional_derives: [::wit_reflect::FromParts],");
+        lines.push(String::new());
+        lines.push("macro_rules! generate_bindings {".to_owned());
+        lines.push(macro_arm);
+        lines.push(generate_call);
+        lines.push(world_option);
+        lines.push(derives_option);
         if !mappings.is_empty() {
-            lines.push(format!("{option_depth}with: {{"));
+            let with_open = format!("{option_depth}with: {{");
+            let with_close = format!("{option_depth}}},");
             let mapping_depth = INDENT.repeat(4);
+            lines.push(with_open);
             for mapping in mappings {
-                lines.push(format!("{mapping_depth}{mapping}"));
+                let mapping_line = format!("{mapping_depth}{mapping}");
+                lines.push(mapping_line);
             }
-            lines.push(format!("{option_depth}}},"));
+            lines.push(with_close);
         }
         // The caller's options come last, so they may end with or without a comma.
-        lines.push(format!("{option_depth}$($options)*"));
-        lines.push(format!("{call_depth}}});"));
-        lines.push(format!("{INDENT}}};"));
+        let caller_options = format!("{option_depth}$($options)*");
+        let generate_close = format!("{call_depth}}});");
+        let arm_close = format!("{INDENT}}};");
+        lines.push(caller_options);
+        lines.push(generate_close);
+        lines.push(arm_close);
         lines.push("}".to_owned());
 
         let mut text = lines.join("\n");

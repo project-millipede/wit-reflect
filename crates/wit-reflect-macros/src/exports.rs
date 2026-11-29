@@ -18,7 +18,7 @@ use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{
     Attribute, Ident, ImplItem, ImplItemFn, Item, ItemImpl, ItemTrait, LitStr, Meta, Path, Token,
-    TraitItem, Type, parse_quote,
+    TraitItem, TraitItemFn, Type, parse_quote,
 };
 
 use crate::attributes::{Errors, parse_once};
@@ -209,7 +209,8 @@ fn expand_block(
     }
     let joined_names = function_names.join(",");
     let item_name = format!("{resource}::{joined_names}");
-    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
+    let all_declarations = quote! { #(#declarations)* };
+    let registration = registration(runtime, &item_name, &all_declarations);
     Ok(quote! {
         #block
 
@@ -264,10 +265,7 @@ fn expand_trait(
     let mut companions = Vec::new();
     let mut declarations = Vec::new();
     for listed in &options.listed {
-        let function = declaration.items.iter().find_map(|item| match item {
-            TraitItem::Fn(function) if function.sig.ident == *listed => Some(function),
-            _ => None,
-        });
+        let function = trait_function(declaration, listed);
         let Some(function) = function else {
             errors.report(listed, "this trait has no function of that name");
             continue;
@@ -283,18 +281,20 @@ fn expand_trait(
         let reflected = reflected_function(&function.sig, &function.attrs, runtime, &mut errors);
         let companion = companion_ident(listed);
         let function_suffix = format!(">::{listed}");
-        companions.push(quote! {
+        let companion_function = quote! {
             #[allow(dead_code)]
             fn #companion(graph: &mut #runtime::TypeGraph) -> #runtime::Function {
                 #reflected
             }
-        });
-        declarations.push(quote! {
+        };
+        let declaration = quote! {
             schema.interface(#interface).function(#runtime::Operation::new(
                 #companion,
                 ::core::concat!("<Component as ", #trait_path, #function_suffix),
             ));
-        });
+        };
+        companions.push(companion_function);
+        declarations.push(declaration);
     }
     errors.finish()?;
 
@@ -306,7 +306,8 @@ fn expand_trait(
     }
     let joined_names = function_names.join(",");
     let item_name = format!("{}::{joined_names}", declaration.ident);
-    let registration = registration(runtime, &item_name, &quote! { #(#declarations)* });
+    let all_declarations = quote! { #(#declarations)* };
+    let registration = registration(runtime, &item_name, &all_declarations);
     Ok(quote! {
         #declaration
 
@@ -334,17 +335,12 @@ fn mark_listed_functions(
         None => parse_quote!(#[#runtime::export]),
     };
     for listed in &options.listed {
-        let function = block.items.iter_mut().find_map(|item| match item {
-            ImplItem::Fn(function) if function.sig.ident == *listed => Some(function),
-            _ => None,
-        });
+        let function = block_function(block, listed);
         let Some(function) = function else {
             errors.report(listed, "this block has no function of that name");
             continue;
         };
-        let is_marked = function.attrs.iter().any(|attribute| {
-            names_export(attribute.path()) || export_in_cfg_attr(attribute).is_some()
-        });
+        let is_marked = function.attrs.iter().any(is_export_mark);
         if is_marked {
             errors.report(
                 listed,
@@ -357,14 +353,44 @@ fn mark_listed_functions(
     }
 }
 
+/// Returns the function of the trait that is named `name`, if it has one.
+fn trait_function<'declaration>(
+    declaration: &'declaration ItemTrait,
+    name: &Ident,
+) -> Option<&'declaration TraitItemFn> {
+    for item in &declaration.items {
+        if let TraitItem::Fn(function) = item {
+            if function.sig.ident == *name {
+                return Some(function);
+            }
+        }
+    }
+    None
+}
+
+/// Returns the function of the block that is named `name`, if it has one.
+fn block_function<'block>(
+    block: &'block mut ItemImpl,
+    name: &Ident,
+) -> Option<&'block mut ImplItemFn> {
+    for item in &mut block.items {
+        if let ImplItem::Fn(function) = item {
+            if function.sig.ident == *name {
+                return Some(function);
+            }
+        }
+    }
+    None
+}
+
 /// Returns the name of the type the block implements, when it is a plain path.
 fn resource_ident<'block>(self_type: &'block Type, errors: &mut Errors) -> Option<&'block Ident> {
-    let plain_segment = match self_type {
-        Type::Path(type_path) if type_path.qself.is_none() => type_path
-            .path
-            .segments
-            .last()
-            .filter(|segment| segment.arguments.is_none()),
+    let last_segment = match self_type {
+        Type::Path(type_path) if type_path.qself.is_none() => type_path.path.segments.last(),
+        _ => None,
+    };
+    let plain_segment = match last_segment {
+        Some(segment) if segment.arguments.is_none() => Some(segment),
         _ => None,
     };
     match plain_segment {
@@ -427,6 +453,17 @@ fn export_conditions(function: &ImplItemFn, errors: &mut Errors) -> Option<Vec<T
     is_marked.then_some(conditions)
 }
 
+/// Returns whether `attribute` is the `export` mark, written directly or
+/// inside a `cfg_attr`.
+fn is_export_mark(attribute: &Attribute) -> bool {
+    names_export(attribute.path()) || export_in_cfg_attr(attribute).is_some()
+}
+
+/// Returns whether `token` is the word `static` or `constructor`.
+fn is_association_word(token: &TokenTree) -> bool {
+    matches!(token, TokenTree::Ident(word) if word == "static" || word == "constructor")
+}
+
 /// Returns whether `path` names the `export` attribute, under any prefix.
 fn names_export(path: &Path) -> bool {
     path.segments
@@ -460,9 +497,10 @@ fn require_resource_function(function: &ImplItemFn, export: &Meta, errors: &mut 
         return;
     }
     let states_association = match export {
-        Meta::List(arguments) => arguments.tokens.clone().into_iter().any(|token| {
-            matches!(&token, TokenTree::Ident(word) if word == "static" || word == "constructor")
-        }),
+        Meta::List(arguments) => {
+            let tokens = arguments.tokens.clone();
+            tokens.into_iter().any(|token| is_association_word(&token))
+        }
         Meta::Path(_) | Meta::NameValue(_) => false,
     };
     if !states_association {

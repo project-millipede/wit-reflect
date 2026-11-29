@@ -70,8 +70,8 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         Some(remote) => remote_conversion(input, remote, &mut errors),
         None => TokenStream::new(),
     };
-    let registration =
-        interface_registration(input, &container, &runtime, &quote! { define }, &mut errors);
+    let declare = quote! { define };
+    let registration = interface_registration(input, &container, &runtime, &declare, &mut errors);
 
     // 4. Every error of the item at once.
     errors.finish()?;
@@ -100,9 +100,11 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
 
     // 6. The implementations and the other parts.
     let tracked_manifest = setting::tracked_manifest();
-    let reflected_generics = with_bounds(&input.generics, &quote! { #runtime::WitType });
+    let reflect_bound = quote! { #runtime::WitType };
+    let reflected_generics = with_bounds(&input.generics, &reflect_bound);
     let (reflect_impl, type_generics, reflect_where) = reflected_generics.split_for_impl();
-    let lowered_generics = with_bounds(&input.generics, &quote! { #lower::Lower });
+    let lower_bound = quote! { #lower::Lower };
+    let lowered_generics = with_bounds(&input.generics, &lower_bound);
     let (lower_impl, _, lower_where) = lowered_generics.split_for_impl();
     Ok(quote! {
         #[automatically_derived]
@@ -145,23 +147,26 @@ fn item_map(
     errors: &mut Errors,
 ) -> Option<Path> {
     let is_generic = !input.generics.params.is_empty();
-    match (&container.map, is_generic) {
-        (Some(map), true) => {
+    if let Some(map) = &container.map {
+        if is_generic {
             errors.report(
                 map,
                 "a generic item cannot use a map: its field types may be type parameters; \
                  put a rule on the fields that need one",
             );
+            return None;
+        }
+        return Some(map.clone());
+    }
+    if is_generic {
+        return None;
+    }
+    let crate_map = setting::crate_map();
+    match crate_map {
+        Ok(crate_map) => crate_map,
+        Err(message) => {
+            errors.report(&input.ident, message);
             None
         }
-        (Some(map), false) => Some(map.clone()),
-        (None, true) => None,
-        (None, false) => match setting::crate_map() {
-            Ok(crate_map) => crate_map,
-            Err(message) => {
-                errors.report(&input.ident, message);
-                None
-            }
-        },
     }
 }

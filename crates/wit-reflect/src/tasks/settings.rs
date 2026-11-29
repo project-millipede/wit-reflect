@@ -131,7 +131,9 @@ impl Settings {
             });
         };
 
-        let directory = manifest.parent().unwrap_or(Path::new(""));
+        let parent = manifest.parent();
+        let no_directory = Path::new("");
+        let directory = parent.unwrap_or(no_directory);
         let parse_result = Self::parse(settings_table, directory);
         match parse_result {
             Ok(settings) => Ok(settings),
@@ -202,10 +204,9 @@ impl Settings {
 
         // 3. The output files, each with its default. The WIT file's default
         //    needs the world's name.
-        let wit = match (wit, &world) {
-            (Some(wit), _) => Some(wit),
-            (None, Some(world)) => Some(format!("wit/{world}.wit")),
-            (None, None) => None,
+        let wit = match wit {
+            Some(wit) => Some(wit),
+            None => default_wit_path(world.as_deref()),
         };
         let bindings = match bindings {
             Some(bindings) => bindings,
@@ -223,25 +224,40 @@ impl Settings {
         report_shared_outputs(&outputs, &mut problems);
 
         // 4. The settings, or every problem.
-        match (package, world, wit) {
-            (Some(package), Some(world), Some(wit)) if problems.is_empty() => {
-                let wit_path = directory.join(wit);
-                let bindings_path = directory.join(bindings);
-                let forwarding_path = directory.join(forwarding);
-                Ok(Self {
-                    package,
-                    world,
-                    imports,
-                    exports,
-                    functions,
-                    wit: wit_path,
-                    bindings: bindings_path,
-                    forwarding: forwarding_path,
-                })
-            }
-            _ => Err(problems),
+        if !problems.is_empty() {
+            return Err(problems);
         }
+        // A required key that is missing is one of the problems above.
+        let Some(package) = package else {
+            return Err(problems);
+        };
+        let Some(world) = world else {
+            return Err(problems);
+        };
+        let Some(wit) = wit else {
+            return Err(problems);
+        };
+        let wit_path = directory.join(wit);
+        let bindings_path = directory.join(bindings);
+        let forwarding_path = directory.join(forwarding);
+        Ok(Self {
+            package,
+            world,
+            imports,
+            exports,
+            functions,
+            wit: wit_path,
+            bindings: bindings_path,
+            forwarding: forwarding_path,
+        })
     }
+}
+
+/// Returns the default path of the WIT file, `wit/<world>.wit`, when the
+/// world is known.
+fn default_wit_path(world: Option<&str>) -> Option<String> {
+    let world = world?;
+    Some(format!("wit/{world}.wit"))
 }
 
 /// Returns what is wrong with the output path that `key` gives, if anything.
@@ -316,11 +332,14 @@ fn parse_exports(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Export> 
                     exports.push(Export { interface, name });
                 }
             }
-            _ => problems.push(format!(
-                "entry {} of `exports` must be an interface name or a table \
-                 with `interface` and `name`",
-                position + 1
-            )),
+            _ => {
+                let problem = format!(
+                    "entry {} of `exports` must be an interface name or a table \
+                     with `interface` and `name`",
+                    position + 1
+                );
+                problems.push(problem);
+            }
         }
     }
     exports
@@ -334,7 +353,8 @@ fn parse_functions(values: Vec<Value>, problems: &mut Vec<String>) -> Vec<Functi
     for (position, value) in numbered_values {
         let subject = format!("`[[function]]` entry {}", position + 1);
         let Value::Table(table) = value else {
-            problems.push(format!("{subject} must be a table"));
+            let problem = format!("{subject} must be a table");
+            problems.push(problem);
             continue;
         };
         let mut entries = Entries::of(table, &subject, problems);
@@ -430,7 +450,8 @@ impl<'problems> Entries<'problems> {
     /// Returns the string at `key`; a missing key is a problem.
     fn required_string(&mut self, key: &str) -> Option<String> {
         if !self.table.contains_key(key) {
-            self.report(format!("`{key}` is missing in {}", self.subject));
+            let problem = format!("`{key}` is missing in {}", self.subject);
+            self.report(problem);
             return None;
         }
         self.string(key)

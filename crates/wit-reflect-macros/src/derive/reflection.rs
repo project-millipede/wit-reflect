@@ -22,7 +22,8 @@ impl Shape<'_> {
         match self {
             Self::Record(fields) => {
                 let mut field_definitions = computed_field_definitions(container, runtime);
-                field_definitions.extend(record_field_definitions(fields, runtime));
+                let record_definitions = record_field_definitions(fields, runtime);
+                field_definitions.extend(record_definitions);
                 quote! {
                     graph.define::<Self>(|graph| {
                         #runtime::TypeDef::record(#name, ::std::vec![#(#field_definitions),*]) #docs
@@ -118,7 +119,8 @@ fn variant_case_definitions(cases: &[CasePlan<'_>], runtime: &Path) -> Vec<Token
 /// Returns `Field::new(..)` expressions for the exported fields, in order.
 fn record_field_definitions(fields: &[FieldPlan<'_>], runtime: &Path) -> Vec<TokenStream> {
     let mut field_definitions = Vec::new();
-    for field in exported_fields(fields) {
+    let exported = exported_fields(fields);
+    for field in exported {
         let name = &field.name;
         let wire_type = field.reflection(runtime);
         let docs = with_docs(&field.field.attrs);
