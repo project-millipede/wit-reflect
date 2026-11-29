@@ -159,3 +159,39 @@ its body with `// 1.` and `// 2.`.
 
 [Rust API Guidelines: documentation](https://rust-lang.github.io/api-guidelines/documentation.html) ·
 [RFC 1574: API documentation conventions](https://rust-lang.github.io/rfcs/1574-more-api-documentation-conventions.html)
+
+## 13. Expressions read one step at a time
+
+**Rule:** a statement does one thing, and the result of an operation has a name
+before it is used.
+
+The workbench's operation-structure guide is the authority. This section lists
+the constructs it leaves to judgement, so that a line can be decided in review
+without a discussion.
+
+| Avoid | Write instead |
+| --- | --- |
+| A call or macro inside a call: `list.push(build(x))` | `let item = build(x);` then `list.push(item);` |
+| Adaptors in a `for` line: `for (i, x) in a.iter().zip(b).enumerate()` | Name the collection first, then loop over the name. |
+| A closure that transforms or forwards the items of an iterator: `.map(\|field\| field.parts_type(runtime))`, `.filter_map(…)`, `.flat_map(…)`, `.fold(…)` | A `for` loop that pushes each result. |
+| A closure that handles a `Result` or chains an `Option`: `.map_err(\|error\| …)`, `.and_then(\|value\| …)` | A `match` or a `let … else` on the named result. |
+| A closure bound to a name: `let describe = \|location\| …;` | A function. Its parameter list shows everything it uses. |
+| A reborrow: `&*parameter.ty`, `&**result_type` | Bind the reference with its type: `let parameter_type: &Type = &parameter.ty;` |
+| A tuple built only to match on it: `if let (Some(a), false) = (x, flag)` | Nested `if let`, or `let … else` for each value. |
+| A write through a reference: `*slot = Some(value)` | Return the value; the caller assigns it. |
+| Two `?` in one expression: `meta.value()?.parse()?` | One statement for each step that can fail. |
+
+These stay as they are:
+
+- A closure that an API takes as a callback, such as `syn::meta::parser(|meta| …)`,
+  and a one-line predicate given to `any`, `all`, `find` or `position`.
+- A one-line projection given to `Option::map`, such as
+  `rule.map(|declared| declared.rule)`. Clippy asks for this form (`manual_map`).
+- A `*` that reads a small copied value: `*key`, `*position`.
+- A collector: a function that reports into `errors: &mut Vec<_>`. It is how
+  every problem of one declaration is reported together.
+- Getters, `.len()`, and `Some`, `Ok` and `Err` around a value.
+- Fully qualified calls in generated code (section 2).
+
+A readability change keeps behaviour: the same operations run in the same
+order, the same number of times, with the same errors.
