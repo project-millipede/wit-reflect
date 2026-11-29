@@ -30,15 +30,13 @@ pub enum SettingsError {
     },
 
     /// The manifest is not valid TOML.
-    ///
-    /// The message names the manifest; the parser's report is the error's
-    /// [`source`](std::error::Error::source).
-    #[error("{} is not valid TOML", .manifest.display())]
+    #[error("{} is not valid TOML: {message}", .manifest.display())]
     Syntax {
         /// The manifest's path.
         manifest: PathBuf,
-        /// The parser's report.
-        source: toml::de::Error,
+        /// The parser's report, as text. The parser's error type stays out of
+        /// this crate's public API.
+        message: String,
     },
 
     /// The manifest has no `[package.metadata.wit-reflect]` table.
@@ -127,10 +125,11 @@ impl Settings {
         let parse_result = manifest_text.parse::<Table>();
         let manifest_table = match parse_result {
             Ok(manifest_table) => manifest_table,
-            Err(source) => {
+            Err(error) => {
+                let message = error.to_string();
                 return Err(SettingsError::Syntax {
                     manifest: manifest.to_owned(),
-                    source,
+                    message,
                 });
             }
         };
