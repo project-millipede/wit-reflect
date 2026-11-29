@@ -91,7 +91,10 @@ pub enum TaskError {
     Forwarding(#[from] ForwardingErrors),
 
     /// A generated file cannot be read or written.
-    #[error("cannot {action} {}: {source}", .path.display())]
+    ///
+    /// The message names the file; the filesystem's failure is the error's
+    /// [`source`](std::error::Error::source).
+    #[error("cannot {action} {}", .path.display())]
     File {
         /// `read` or `write`.
         action: &'static str,
@@ -169,6 +172,24 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     }
 }
 
+/// Returns the message of `error`, followed by the message of each error that
+/// caused it, separated by `: `.
+///
+/// An error states its own part and hands its cause to
+/// [`source`](std::error::Error::source), so the complete line is assembled
+/// where it is printed.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(": ");
+        let cause_message = error.to_string();
+        message.push_str(&cause_message);
+        cause = error.source();
+    }
+    message
+}
+
 /// Runs [`generate`], or [`check`] if the program was started with `--check`,
 /// and report the outcome on the standard streams.
 ///
@@ -209,7 +230,7 @@ pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{}", with_causes(&error));
             ExitCode::FAILURE
         }
     }

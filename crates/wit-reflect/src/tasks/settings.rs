@@ -18,7 +18,10 @@ use crate::package_name::PackageName;
 #[non_exhaustive]
 pub enum SettingsError {
     /// The manifest cannot be read.
-    #[error("cannot read {}: {source}", .manifest.display())]
+    ///
+    /// The message names the manifest; the filesystem's failure is the
+    /// error's [`source`](std::error::Error::source).
+    #[error("cannot read {}", .manifest.display())]
     Read {
         /// The manifest's path.
         manifest: PathBuf,
@@ -27,7 +30,10 @@ pub enum SettingsError {
     },
 
     /// The manifest is not valid TOML.
-    #[error("{} is not valid TOML: {source}", .manifest.display())]
+    ///
+    /// The message names the manifest; the parser's report is the error's
+    /// [`source`](std::error::Error::source).
+    #[error("{} is not valid TOML", .manifest.display())]
     Syntax {
         /// The manifest's path.
         manifest: PathBuf,
