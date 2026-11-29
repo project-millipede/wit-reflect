@@ -102,7 +102,8 @@ fn cases_assembly(ident: &Ident, data: &DataEnum) -> Option<TokenStream> {
     // 2. A bound and an arm for each case.
     let mut bounds = Vec::with_capacity(data.variants.len());
     let mut arms = Vec::with_capacity(data.variants.len());
-    for (position, variant) in data.variants.iter().enumerate() {
+    let numbered_variants = data.variants.iter().enumerate();
+    for (position, variant) in numbered_variants {
         let case = &variant.ident;
         let parameter = &part_parameters[position];
         // `Next(Next(This(parts)))` selects the case at `position`.

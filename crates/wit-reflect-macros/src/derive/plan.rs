@@ -55,7 +55,8 @@ pub(super) fn reject_self_reference(shape: &Shape<'_>, item: &Ident, errors: &mu
 fn names_item(tokens: TokenStream, item: &Ident) -> bool {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
 
-    for (position, tree) in trees.iter().enumerate() {
+    let numbered_trees = trees.iter().enumerate();
+    for (position, tree) in numbered_trees {
         match tree {
             TokenTree::Group(group) => {
                 if names_item(group.stream(), item) {

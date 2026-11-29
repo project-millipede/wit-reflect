@@ -67,7 +67,8 @@ impl ResolvedPackage {
 
         // 2. The `with` entries.
         let mut mappings = Vec::new();
-        for position in self.reached_interfaces(declared_world) {
+        let reached_positions = self.reached_interfaces(declared_world);
+        for position in reached_positions {
             let interface = &self.interfaces[position];
             let interface_id = self.name.item_id(&interface.name);
             for definition in &interface.definitions {

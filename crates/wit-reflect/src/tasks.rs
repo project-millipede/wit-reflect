@@ -162,7 +162,8 @@ impl fmt::Display for FileAction {
 /// invalid, if nothing is registered, or if a file cannot be read or written.
 pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
     let mut written_paths = Vec::new();
-    for file in generated_files(manifest.as_ref())? {
+    let files = generated_files(manifest.as_ref())?;
+    for file in files {
         if file.is_current()? {
             continue;
         }
@@ -195,7 +196,8 @@ pub fn generate(manifest: impl AsRef<Path>) -> Result<Vec<PathBuf>, TaskError> {
 /// or another [`TaskError`] under the conditions of [`generate`].
 pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
     let mut stale_paths = Vec::new();
-    for file in generated_files(manifest.as_ref())? {
+    let files = generated_files(manifest.as_ref())?;
+    for file in files {
         if !file.is_current()? {
             stale_paths.push(file.path);
         }

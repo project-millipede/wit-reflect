@@ -102,7 +102,8 @@ pub(crate) fn validate(name: &str) -> Result<(), IdentifierError> {
         return Err(IdentifierError::LeadingCharacter(leading_character));
     }
 
-    for word in name.split('-') {
+    let words = name.split('-');
+    for word in words {
         validate_word(word)?;
     }
     Ok(())

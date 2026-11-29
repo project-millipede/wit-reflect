@@ -170,7 +170,8 @@ impl ComputedParts {
         let mut computations = Vec::new();
         let mut types = Vec::new();
         let mut values = Vec::new();
-        for (position, computed_field) in container.computed_fields.iter().enumerate() {
+        let numbered_fields = container.computed_fields.iter().enumerate();
+        for (position, computed_field) in numbered_fields {
             let ComputedField {
                 wire_type,
                 function,

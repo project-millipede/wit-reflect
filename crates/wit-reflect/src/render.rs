@@ -61,7 +61,8 @@ fn write_interface(formatter: &mut fmt::Formatter<'_>, interface: &Interface) ->
 /// Writes `use <source>.{<names>};`.
 fn write_use(formatter: &mut fmt::Formatter<'_>, import: &Use) -> fmt::Result {
     write!(formatter, "{ITEM_INDENT}use {}.{{", import.source)?;
-    for (position, name) in import.names.iter().enumerate() {
+    let numbered_names = import.names.iter().enumerate();
+    for (position, name) in numbered_names {
         if position > 0 {
             formatter.write_str(", ")?;
         }
@@ -141,7 +142,8 @@ fn write_function(
             write!(formatter, "{indent}constructor(")?;
         }
     }
-    for (position, param) in function.params.iter().enumerate() {
+    let numbered_params = function.params.iter().enumerate();
+    for (position, param) in numbered_params {
         if position > 0 {
             formatter.write_str(", ")?;
         }

@@ -150,7 +150,8 @@ impl fmt::Display for Expression<'_, '_> {
             },
             Type::Tuple(elements) => {
                 formatter.write_str("tuple<")?;
-                for (position, element) in elements.iter().enumerate() {
+                let numbered_elements = elements.iter().enumerate();
+                for (position, element) in numbered_elements {
                     if position > 0 {
                         formatter.write_str(", ")?;
                     }

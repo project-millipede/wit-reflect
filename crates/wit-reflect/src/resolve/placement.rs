@@ -312,7 +312,8 @@ impl<'schema> Placement<'schema> {
         let mut imports = Vec::with_capacity(declarations.len());
         let mut reached_locally = HashSet::new();
         let mut reached_by: HashMap<TypeKey, Vec<usize>> = HashMap::new();
-        for (position, declaration) in declarations.iter().enumerate() {
+        let numbered_declarations = declarations.iter().enumerate();
+        for (position, declaration) in numbered_declarations {
             let here = Location::Local(position);
             let mut interface_imports = Vec::new();
             let mut visited = HashSet::new();

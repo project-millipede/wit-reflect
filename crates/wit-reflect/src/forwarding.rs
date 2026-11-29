@@ -372,7 +372,8 @@ impl<'package> Renderer<'package> {
             let trait_name = format!("Guest{}", rust_type_name(&resource.name));
             self.blank();
             self.line(0, &format!("impl {module}::{trait_name} for {cell} {{"));
-            for (position, function) in functions.iter().enumerate() {
+            let numbered_functions = functions.iter().enumerate();
+            for (position, function) in numbered_functions {
                 if position > 0 {
                     self.blank();
                 }
