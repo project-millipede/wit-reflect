@@ -10,7 +10,7 @@
 //! The [`foreign`] module stands for a dependency crate: its types carry no
 //! derive and hide their fields.
 
-#![allow(
+#![expect(
     missing_docs,
     reason = "a fixture; the documented items are the ones the generated contract shows"
 )]

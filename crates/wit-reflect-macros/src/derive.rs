@@ -916,7 +916,7 @@ impl<'input> FieldPlan<'input> {
             (Some(ident), FieldSite::StructField | FieldSite::CaseField) => {
                 Some(kebab_name(ident, attributes.name.as_ref()))
             }
-            (_, _) => {
+            _ => {
                 if let Some(declared_name) = &attributes.name {
                     errors.report(declared_name, "this field has no WIT name of its own");
                 }

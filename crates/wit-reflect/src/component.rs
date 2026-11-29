@@ -16,6 +16,7 @@ pub struct ResourceCell<T> {
 
 impl<T> ResourceCell<T> {
     /// Wrap the value a constructor or factory produced.
+    #[must_use]
     pub fn new(value: T) -> Self {
         Self {
             value: RefCell::new(value),

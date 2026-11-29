@@ -45,7 +45,7 @@ pub(crate) fn crate_map() -> Result<Option<Path>, String> {
 }
 
 #[cfg(not(feature = "representations"))]
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "the signature is the same with and without the feature"
 )]

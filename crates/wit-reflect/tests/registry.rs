@@ -4,7 +4,7 @@
 //! are linked into this test program, and `Schema::from_registry` applies
 //! them together.
 
-#![allow(dead_code, reason = "fixture items are reflected, never called")]
+#![expect(dead_code, reason = "fixture items are reflected, never called")]
 
 // Registered functions are named from the crate root, as a component crate
 // names them. The same paths have to resolve in this file.

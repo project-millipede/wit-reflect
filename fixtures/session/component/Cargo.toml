@@ -17,6 +17,9 @@ exports = [{ interface = "native", name = "native" }, "binary"]
 # `cargo rustc -p session-component --lib --crate-type cdylib --target wasm32-unknown-unknown`.
 # The library target stays an rlib so its tests link on the host.
 
+# The crate does not opt into the workspace lints: the code wit-bindgen
+# generates in it uses `unsafe`, which they forbid, and carries no docs.
+
 [dependencies]
 session-owner = { path = "../owner" }
 # The binding tool the generated forwarding file is written for.
