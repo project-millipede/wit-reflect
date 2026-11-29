@@ -219,16 +219,16 @@ fn require_source(foreign: &Type, source: &Ident, errors: &mut Errors) {
     };
     match first_segment {
         Some(first_segment) if first_segment == source => {}
-        Some(first_segment) => errors.report(
-            foreign,
-            &format!(
+        Some(first_segment) => {
+            let message = format!(
                 "this type's path starts with `{first_segment}`, but the entry stands in \
                  the group `{source}`; write the full path and move it to its own group"
-            ),
-        ),
-        None => errors.report(
-            foreign,
-            &format!("write this type as a path that starts with `{source}`"),
-        ),
+            );
+            errors.report(foreign, message);
+        }
+        None => {
+            let message = format!("write this type as a path that starts with `{source}`");
+            errors.report(foreign, message);
+        }
     }
 }

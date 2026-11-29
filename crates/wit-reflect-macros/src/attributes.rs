@@ -1,7 +1,10 @@
 //! Parsing of `#[wit(...)]` attributes and doc comments.
 
+use std::fmt::Display;
+
 use quote::ToTokens;
 use syn::meta::ParseNestedMeta;
+use syn::parse::Parse;
 use syn::{Attribute, Expr, ExprLit, ExprPath, Ident, Lit, LitStr, Meta, Path, Type, parse_quote};
 
 /// Collects every problem in an item so one compilation reports them all.
@@ -19,7 +22,7 @@ impl Errors {
     }
 
     /// Report `message` at the source location of `tokens`.
-    pub(crate) fn report(&mut self, tokens: impl ToTokens, message: &str) {
+    pub(crate) fn report(&mut self, tokens: impl ToTokens, message: impl Display) {
         let error = syn::Error::new_spanned(tokens, message);
         self.push(error);
     }
@@ -79,7 +82,7 @@ impl ComputedField {
         let mut function = None;
         meta.parse_nested_meta(|entry| {
             if entry.path.is_ident("name") {
-                set_string(&mut name, &entry)
+                set_once(&mut name, &entry)
             } else if entry.path.is_ident("into") {
                 let parsed_type = entry.value()?.parse()?;
                 wire_type = Some(parsed_type);
@@ -110,11 +113,11 @@ impl ContainerAttributes {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_string(&mut parsed.name, &meta)
+                set_once(&mut parsed.name, &meta)
             } else if meta.path.is_ident("interface") {
-                set_string(&mut parsed.interface, &meta)
+                set_once(&mut parsed.interface, &meta)
             } else if meta.path.is_ident("transparent") {
-                parsed.transparent = Some(meta.path.clone());
+                parsed.transparent = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("crate") {
                 let crate_path = meta.value()?.parse()?;
@@ -135,31 +138,16 @@ impl ContainerAttributes {
                     Ok(())
                 })
             } else if meta.path.is_ident("map") {
-                if parsed.map.is_some() {
-                    return Err(meta.error("`map` is given more than once"));
-                }
-                let map = meta.value()?.parse()?;
-                parsed.map = Some(map);
-                Ok(())
+                set_once(&mut parsed.map, &meta)
             } else if meta.path.is_ident("cases") {
-                set_string(&mut parsed.cases, &meta)
+                set_once(&mut parsed.cases, &meta)
             } else if meta.path.is_ident("remote") {
-                if parsed.remote.is_some() {
-                    return Err(meta.error("`remote` is given more than once"));
-                }
-                let remote = meta.value()?.parse()?;
-                parsed.remote = Some(remote);
-                Ok(())
+                set_once(&mut parsed.remote, &meta)
             } else if meta.path.is_ident("convert") {
-                parsed.convert = Some(meta.path.clone());
+                parsed.convert = Some(meta.path);
                 Ok(())
             } else if meta.path.is_ident("path") {
-                if parsed.public_path.is_some() {
-                    return Err(meta.error("`path` is given more than once"));
-                }
-                let public_path = meta.value()?.parse()?;
-                parsed.public_path = Some(public_path);
-                Ok(())
+                set_once(&mut parsed.public_path, &meta)
             } else {
                 Err(meta.error(
                     "expected `name`, `interface`, `transparent`, `field`, `display`, `skip`, \
@@ -209,14 +197,14 @@ impl FieldAttributes {
 
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                return set_string(&mut parsed.name, &meta);
+                return set_once(&mut parsed.name, &meta);
             }
             if meta.path.is_ident("with") {
                 if with_function.is_some() {
                     return Err(meta.error("`with` is given more than once"));
                 }
                 let function = meta.value()?.parse()?;
-                with_function = Some((function, meta.path.clone()));
+                with_function = Some((function, meta.path));
                 return Ok(());
             }
 
@@ -242,7 +230,7 @@ impl FieldAttributes {
             }
             parsed.rule = Some(DeclaredRule {
                 rule,
-                declared_by: meta.path.clone(),
+                declared_by: meta.path,
             });
             Ok(())
         });
@@ -276,9 +264,9 @@ impl VariantAttributes {
         let mut parsed = Self::default();
         parse_wit_attributes(attributes, errors, |meta| {
             if meta.path.is_ident("name") {
-                set_string(&mut parsed.name, &meta)
+                set_once(&mut parsed.name, &meta)
             } else if meta.path.is_ident("payload") {
-                set_string(&mut parsed.payload, &meta)
+                set_once(&mut parsed.payload, &meta)
             } else {
                 Err(meta.error("expected `name` or `payload`"))
             }
@@ -303,12 +291,21 @@ fn parse_wit_attributes(
     }
 }
 
-fn set_string(slot: &mut Option<LitStr>, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
+/// Parses the value of `meta` into `slot`, rejecting a key given twice.
+///
+/// One rule for every option, so each repeated key is reported the same way:
+/// `` `name` is given more than once ``.
+pub(crate) fn set_once<T: Parse>(
+    slot: &mut Option<T>,
+    meta: &ParseNestedMeta<'_>,
+) -> syn::Result<()> {
     if slot.is_some() {
-        return Err(meta.error("this attribute is given more than once"));
+        let key = meta.path.to_token_stream();
+        let message = format!("`{key}` is given more than once");
+        return Err(meta.error(message));
     }
-    let literal = meta.value()?.parse()?;
-    *slot = Some(literal);
+    let value = meta.value()?.parse()?;
+    *slot = Some(value);
     Ok(())
 }
 

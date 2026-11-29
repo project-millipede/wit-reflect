@@ -13,7 +13,7 @@ use syn::{
     ReturnType, Safety, Signature, Type,
 };
 
-use crate::attributes::Errors;
+use crate::attributes::{Errors, set_once};
 use crate::names::{
     companion_ident, kebab_name, public_path, registration, runtime_path, with_docs,
 };
@@ -47,26 +47,11 @@ impl ExportOptions {
 
     fn parse_entry(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
         if meta.path.is_ident("name") {
-            if self.name.is_some() {
-                return Err(meta.error("`name` is given more than once"));
-            }
-            let name = meta.value()?.parse()?;
-            self.name = Some(name);
-            Ok(())
+            set_once(&mut self.name, meta)
         } else if meta.path.is_ident("interface") {
-            if self.interface.is_some() {
-                return Err(meta.error("`interface` is given more than once"));
-            }
-            let interface = meta.value()?.parse()?;
-            self.interface = Some(interface);
-            Ok(())
+            set_once(&mut self.interface, meta)
         } else if meta.path.is_ident("path") {
-            if self.public_path.is_some() {
-                return Err(meta.error("`path` is given more than once"));
-            }
-            let public_path = meta.value()?.parse()?;
-            self.public_path = Some(public_path);
-            Ok(())
+            set_once(&mut self.public_path, meta)
         } else if meta.path.is_ident("static") {
             self.associate(Association::Static, meta)
         } else if meta.path.is_ident("constructor") {

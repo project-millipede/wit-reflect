@@ -8,6 +8,7 @@ use quote::quote;
 use syn::parse::Parser;
 use syn::{ItemType, LitStr, Path};
 
+use crate::attributes::set_once;
 use crate::names::{kebab_name, registration, runtime_path};
 
 /// `#[named(...)]` arguments.
@@ -22,12 +23,7 @@ impl NamedOptions {
         let mut options = Self::default();
         let parser = syn::meta::parser(|meta| {
             if meta.path.is_ident("name") {
-                if options.name.is_some() {
-                    return Err(meta.error("`name` is given more than once"));
-                }
-                let name = meta.value()?.parse()?;
-                options.name = Some(name);
-                Ok(())
+                set_once(&mut options.name, &meta)
             } else if meta.path.is_ident("crate") {
                 let crate_path = meta.value()?.parse()?;
                 options.crate_path = Some(crate_path);

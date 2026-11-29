@@ -149,7 +149,7 @@ fn item_map(
         (None, false) => match setting::crate_map() {
             Ok(crate_map) => crate_map,
             Err(message) => {
-                errors.report(&input.ident, &message);
+                errors.report(&input.ident, message);
                 None
             }
         },
