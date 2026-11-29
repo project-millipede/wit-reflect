@@ -5,8 +5,8 @@ use quote::quote;
 use syn::DeriveInput;
 
 use crate::attributes::{ContainerAttributes, Errors};
-use crate::derive::{interface_registration, reject_lifetimes, with_bounds};
 use crate::names::{kebab_name, runtime_path, with_docs};
+use crate::shared::{interface_registration, reject_lifetimes, with_bounds};
 
 /// Expands `#[derive(WitResource)]`: `WitType` and `Resource` for the type, and
 /// its registration when it names an interface.

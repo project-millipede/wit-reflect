@@ -17,6 +17,7 @@ mod operation;
 mod representations;
 mod resource;
 mod setting;
+mod shared;
 
 use proc_macro::TokenStream;
 
