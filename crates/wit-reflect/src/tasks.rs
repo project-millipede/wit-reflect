@@ -175,7 +175,9 @@ pub fn check(manifest: impl AsRef<Path>) -> Result<(), TaskError> {
 /// This is the whole body of a generator program's `main`.
 #[must_use]
 pub fn run(manifest: impl AsRef<Path>) -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // `args_os`, because `args` panics on an argument that is not Unicode.
+    let program_and_arguments = std::env::args_os();
+    let arguments: Vec<_> = program_and_arguments.skip(1).collect();
     let outcome = match arguments.as_slice() {
         [] => {
             let generated = generate(manifest);
@@ -232,10 +234,13 @@ struct GeneratedFile {
 impl GeneratedFile {
     /// Returns whether the file on disk already holds the generated contents. A
     /// missing file is not current.
+    ///
+    /// The file is compared as bytes. One that is not valid UTF-8 is therefore
+    /// not current, instead of unreadable, and [`generate`] replaces it.
     fn is_current(&self) -> Result<bool, TaskError> {
-        let read_result = fs::read_to_string(&self.path);
+        let read_result = fs::read(&self.path);
         match read_result {
-            Ok(committed_contents) => Ok(committed_contents == self.contents),
+            Ok(committed_contents) => Ok(committed_contents == self.contents.as_bytes()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(source) => Err(self.error("read", source)),
         }
