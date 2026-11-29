@@ -118,25 +118,8 @@ pub(crate) struct ResolvedFunction {
 pub(crate) enum FunctionKind {
     /// A function of an interface.
     Free,
-    /// A function called on a borrowed resource.
-    Method {
-        /// Whether the Rust method takes `&mut self`.
-        exclusive: bool,
-    },
-    /// A `static func` of a resource.
-    Static,
-    /// The `constructor` of a resource.
-    Constructor,
-}
-
-impl From<MethodKind> for FunctionKind {
-    fn from(kind: MethodKind) -> Self {
-        match kind {
-            MethodKind::Method { exclusive } => Self::Method { exclusive },
-            MethodKind::Static => Self::Static,
-            MethodKind::Constructor => Self::Constructor,
-        }
-    }
+    /// A function of a resource, and how it belongs to the resource.
+    Resource(MethodKind),
 }
 
 /// A function parameter with its type as WIT source text.
@@ -1456,7 +1439,7 @@ impl InterfaceScope<'_, '_> {
             TypeDefKind::Resource => {
                 let mut resolved_functions = Vec::with_capacity(methods.len());
                 for method in methods {
-                    let kind = FunctionKind::from(method.kind);
+                    let kind = FunctionKind::Resource(method.kind);
                     let resolved_function =
                         self.names
                             .function(&method.function, kind, method.rust_path);

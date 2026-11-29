@@ -17,6 +17,7 @@ use std::fmt;
 
 use heck::{ToSnakeCase, ToUpperCamelCase};
 
+use crate::function::MethodKind;
 use crate::resolve::{
     Body, Definition, FunctionKind, Interface, ResolvedFunction, ResolvedPackage, ResolvedParam,
     ResolvedWorldItem,
@@ -491,7 +492,7 @@ impl<'package> Renderer<'package> {
         let mut parameters = Vec::with_capacity(function.params.len() + 1);
         let mut arguments = Vec::with_capacity(function.params.len() + 1);
         match function.kind {
-            FunctionKind::Method { exclusive } => {
+            FunctionKind::Resource(MethodKind::Method { exclusive }) => {
                 parameters.push("&self".to_owned());
                 // The guard dereferences to the resource at the call.
                 let receiver = if exclusive {
@@ -501,7 +502,8 @@ impl<'package> Renderer<'package> {
                 };
                 arguments.push(receiver.to_owned());
             }
-            FunctionKind::Free | FunctionKind::Static | FunctionKind::Constructor => {}
+            FunctionKind::Free
+            | FunctionKind::Resource(MethodKind::Static | MethodKind::Constructor) => {}
         }
         let mut preparations = Vec::new();
         for param in &function.params {
@@ -527,7 +529,9 @@ impl<'package> Renderer<'package> {
         let name = rust_ident(function.name);
         let signature = match function.kind {
             // wit-bindgen names the constructor `new`; it returns the cell.
-            FunctionKind::Constructor => format!("fn new({parameter_list}) -> Self {{"),
+            FunctionKind::Resource(MethodKind::Constructor) => {
+                format!("fn new({parameter_list}) -> Self {{")
+            }
             _ if function.result_type.is_unit() => format!("fn {name}({parameter_list}) {{"),
             _ => {
                 let result_type = self.binding_type(&function.result_type, module);
@@ -544,7 +548,7 @@ impl<'package> Renderer<'package> {
 
         // 4. The result, in the binding's representation.
         match (&function.kind, &function.result_type) {
-            (FunctionKind::Constructor, _) => {
+            (FunctionKind::Resource(MethodKind::Constructor), _) => {
                 self.line(2, &format!("let constructed = {call};"));
                 self.line(2, &format!("{RESOURCE_CELL}::new(constructed)"));
             }
